@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Upload
@@ -98,6 +99,7 @@ fun SettingsScreen(
     onExportBackupClick: () -> Unit,
     onImportBackupClick: () -> Unit,
     onImportCardClick: () -> Unit,
+    onShareDeckClick: () -> Unit,
     onCheckUpdatesClick: () -> Unit,
     onOpenUpdateModalClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -417,9 +419,16 @@ fun SettingsScreen(
                     )
                     HorizontalDivider(color = colors.outlineGhost)
                     ActionSettingsRow(
+                        icon = Icons.Rounded.Share,
+                        title = "Compartir tarjetero completo",
+                        description = "Envía tus $cardsCount tarjetas y $groupsCount carpetas por QR cercano o archivo .cardeck",
+                        onClick = onShareDeckClick
+                    )
+                    HorizontalDivider(color = colors.outlineGhost)
+                    ActionSettingsRow(
                         icon = Icons.Rounded.FileOpen,
-                        title = "Importar tarjeta (.cardeck)",
-                        description = "Agrega una tarjeta compartida individual con sus imágenes, campos y códigos QR",
+                        title = "Importar paquete (.cardeck)",
+                        description = "Agrega una tarjeta, una carpeta o un tarjetero completo con imágenes y códigos QR",
                         onClick = onImportCardClick
                     )
                 }

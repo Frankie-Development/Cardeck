@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -84,6 +85,7 @@ fun GroupEditorDialog(
     recentColors: List<String> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (name: String, iconKey: String, colorHex: String) -> Unit,
+    onShare: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null
 ) {
     val colors = CardeckColors.current
@@ -112,16 +114,39 @@ fun GroupEditorDialog(
                     text = if (existingGroup == null) "Nuevo grupo" else "Editar grupo",
                     style = MaterialTheme.typography.titleLarge,
                     color = colors.textPrimary,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
-                if (existingGroup != null && canDelete && onDelete != null) {
-                    TextButton(onClick = onDelete) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Eliminar grupo",
-                            tint = colors.redError,
-                            modifier = Modifier.size(18.dp)
-                        )
+                if (existingGroup != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onShare != null) {
+                            IconButton(
+                                onClick = onShare,
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = "Compartir carpeta",
+                                    tint = colors.accentContent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        if (canDelete && onDelete != null) {
+                            IconButton(
+                                onClick = onDelete,
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Eliminar grupo",
+                                    tint = colors.redError,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
