@@ -29,6 +29,7 @@ import kotlinx.coroutines.withContext
 
 data class TarjeteroUiState(
     val groups: List<CardGroupEntity> = emptyList(),
+    val normalGroups: List<CardGroupEntity> = emptyList(),
     val allCards: List<BusinessCardEntity> = emptyList(),
     val filteredCards: List<BusinessCardEntity> = emptyList(),
     val cardsByGroup: Map<Long, List<BusinessCardEntity>> = emptyMap(),
@@ -74,7 +75,7 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
         _snackbarMessage
     ) { values ->
         @Suppress("UNCHECKED_CAST")
-        val groups = values[0] as List<CardGroupEntity>
+        val rawGroups = values[0] as List<CardGroupEntity>
         @Suppress("UNCHECKED_CAST")
         val cards = values[1] as List<BusinessCardEntity>
         val focusedId = values[2] as Long?
@@ -85,6 +86,17 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
         @Suppress("UNCHECKED_CAST")
         val processing = values[7] as Pair<Boolean, String>
         val snackbar = values[8] as String?
+
+        val cardsGrouped = cards.groupBy { it.groupId }
+        val normalGroups = rawGroups
+            .filterNot { it.isUncategorized }
+            .sortedWith(compareBy<CardGroupEntity> { it.sortOrder }.thenBy { it.createdAt })
+        val hasUncategorizedCards = !cardsGrouped[CardGroupEntity.UNCATEGORIZED_ID].isNullOrEmpty()
+        val visibleGroups = if (hasUncategorizedCards) {
+            listOf(CardGroupEntity.uncategorized()) + normalGroups
+        } else {
+            normalGroups
+        }
 
         val filteredCards = if (query.isBlank()) {
             cards
@@ -102,10 +114,11 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
         }
 
         TarjeteroUiState(
-            groups = groups,
+            groups = visibleGroups,
+            normalGroups = normalGroups,
             allCards = cards,
             filteredCards = filteredCards,
-            cardsByGroup = cards.groupBy { it.groupId },
+            cardsByGroup = cardsGrouped,
             focusedCardId = focusedId,
             isCardFlipped = isFlipped,
             searchQuery = query,
@@ -127,7 +140,7 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun ensureDefaultGroups() {
         viewModelScope.launch {
-            if (dao.getGroupCount() == 0) {
+            if (dao.getNormalGroupCount() == 0) {
                 dao.insertGroup(
                     CardGroupEntity(
                         name = "Trabajo",
@@ -253,20 +266,22 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
-            val existing = dao.getGroupsSnapshot()
+            val existingNormal = dao.getGroupsSnapshot().filterNot { it.isUncategorized }
+            val nextOrder = (existingNormal.maxOfOrNull { it.sortOrder } ?: -1) + 1
             dao.insertGroup(
                 CardGroupEntity(
                     name = trimmed,
                     iconKey = iconKey,
                     accentColorHex = accentColorHex,
-                    sortOrder = existing.size
+                    sortOrder = nextOrder
                 )
             )
-            _snackbarMessage.value = "Grupo \"$trimmed\" creado"
+            _snackbarMessage.value = "Carpeta \"$trimmed\" creada"
         }
     }
 
     fun updateGroup(group: CardGroupEntity, name: String, iconKey: String, accentColorHex: String) {
+        if (group.isUncategorized) return
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
@@ -277,27 +292,44 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
                     accentColorHex = accentColorHex
                 )
             )
-            _snackbarMessage.value = "Grupo actualizado"
+            _snackbarMessage.value = "Carpeta actualizada"
+        }
+    }
+
+    fun reorderGroups(orderedGroupIds: List<Long>) {
+        viewModelScope.launch {
+            orderedGroupIds
+                .filter { it != CardGroupEntity.UNCATEGORIZED_ID }
+                .forEachIndexed { index, groupId ->
+                    dao.updateGroupSortOrder(groupId, index)
+                }
+            _snackbarMessage.value = "Orden de carpetas actualizado"
         }
     }
 
     fun deleteGroup(group: CardGroupEntity) {
+        if (group.isUncategorized) return
         viewModelScope.launch {
-            val allGroups = dao.getGroupsSnapshot()
-            if (allGroups.size <= 1) {
-                _snackbarMessage.value = "Debe existir al menos un grupo"
+            val normalGroups = dao.getGroupsSnapshot().filterNot { it.isUncategorized }
+            if (normalGroups.size <= 1) {
+                _snackbarMessage.value = "Debe existir al menos una carpeta"
                 return@launch
             }
-            val cardsToDelete = uiState.value.allCards.filter { it.groupId == group.id }
-            cardsToDelete.forEach { card ->
-                imageStorage.deleteFile(card.frontImagePath)
-                imageStorage.deleteFile(card.backImagePath)
+            val cardsInGroup = uiState.value.allCards.filter { it.groupId == group.id }
+            var movedCount = 0
+            if (cardsInGroup.isNotEmpty()) {
+                dao.insertGroupIfAbsent(CardGroupEntity.uncategorized())
+                movedCount = dao.moveCardsToGroup(
+                    fromGroupId = group.id,
+                    toGroupId = CardGroupEntity.UNCATEGORIZED_ID
+                )
             }
             dao.deleteGroup(group)
-            if (cardsToDelete.any { it.id == _focusedCardId.value }) {
-                clearFocus()
+            _snackbarMessage.value = if (movedCount > 0) {
+                "Carpeta \"${group.name}\" eliminada · $movedCount tarjeta(s) movida(s) a Sin carpeta"
+            } else {
+                "Carpeta \"${group.name}\" eliminada"
             }
-            _snackbarMessage.value = "Grupo \"${group.name}\" eliminado"
         }
     }
 

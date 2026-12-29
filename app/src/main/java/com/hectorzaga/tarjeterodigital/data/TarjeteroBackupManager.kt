@@ -79,7 +79,9 @@ class TarjeteroBackupManager(
 
     suspend fun exportToUri(targetUri: Uri, cards: List<BusinessCardEntity>): BackupSummary =
         withContext(Dispatchers.IO) {
+            val hasUncategorized = cards.any { it.groupId == CardGroupEntity.UNCATEGORIZED_ID }
             val groups = dao.getGroupsSnapshot()
+                .filter { !it.isUncategorized || hasUncategorized }
             val backupGroups = groups.map {
                 BackupGroup(
                     id = it.id,
@@ -195,7 +197,12 @@ class TarjeteroBackupManager(
             val oldToNewGroupId = mutableMapOf<Long, Long>()
 
             for (bg in payload.groups) {
-                val match = existingGroups.firstOrNull { it.name.equals(bg.name, ignoreCase = true) }
+                if (bg.id == CardGroupEntity.UNCATEGORIZED_ID || bg.iconKey == CardGroupEntity.UNCATEGORIZED_ICON_KEY) {
+                    dao.insertGroupIfAbsent(CardGroupEntity.uncategorized())
+                    oldToNewGroupId[bg.id] = CardGroupEntity.UNCATEGORIZED_ID
+                    continue
+                }
+                val match = existingGroups.firstOrNull { !it.isUncategorized && it.name.equals(bg.name, ignoreCase = true) }
                 if (match != null) {
                     oldToNewGroupId[bg.id] = match.id
                 } else {
@@ -204,7 +211,7 @@ class TarjeteroBackupManager(
                             name = bg.name,
                             iconKey = bg.iconKey,
                             accentColorHex = bg.accentColorHex,
-                            sortOrder = existingGroups.size,
+                            sortOrder = existingGroups.count { !it.isUncategorized },
                             createdAt = bg.createdAt
                         )
                     )
@@ -215,13 +222,13 @@ class TarjeteroBackupManager(
                             name = bg.name,
                             iconKey = bg.iconKey,
                             accentColorHex = bg.accentColorHex,
-                            sortOrder = existingGroups.size
+                            sortOrder = existingGroups.count { !it.isUncategorized }
                         )
                     )
                 }
             }
 
-            val fallbackGroupId = existingGroups.firstOrNull()?.id
+            val fallbackGroupId = existingGroups.firstOrNull { !it.isUncategorized }?.id
                 ?: dao.insertGroup(CardGroupEntity(name = "General", iconKey = "work"))
 
             var importedCards = 0

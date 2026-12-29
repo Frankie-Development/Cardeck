@@ -11,4 +11,21 @@ data class CardGroupEntity(
     val accentColorHex: String = "#14B8A6",
     val sortOrder: Int = 0,
     val createdAt: Long = System.currentTimeMillis()
-)
+) {
+    val isUncategorized: Boolean
+        get() = id == UNCATEGORIZED_ID
+
+    companion object {
+        const val UNCATEGORIZED_ID: Long = -1L
+        const val UNCATEGORIZED_ICON_KEY: String = "uncategorized"
+
+        fun uncategorized(): CardGroupEntity = CardGroupEntity(
+            id = UNCATEGORIZED_ID,
+            name = "Sin carpeta",
+            iconKey = UNCATEGORIZED_ICON_KEY,
+            accentColorHex = "#64748B",
+            sortOrder = Int.MIN_VALUE,
+            createdAt = 0L
+        )
+    }
+}

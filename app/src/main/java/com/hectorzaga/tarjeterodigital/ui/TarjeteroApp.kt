@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -80,6 +81,7 @@ import com.hectorzaga.tarjeterodigital.ui.components.EditCardDialog
 import com.hectorzaga.tarjeterodigital.ui.components.FocusedCardOverlay
 import com.hectorzaga.tarjeterodigital.ui.components.GroupEditorDialog
 import com.hectorzaga.tarjeterodigital.ui.components.PerspectiveSettingsSheet
+import com.hectorzaga.tarjeterodigital.ui.components.ReorderGroupsDialog
 import com.hectorzaga.tarjeterodigital.ui.components.SettingsScreen
 import com.hectorzaga.tarjeterodigital.ui.model.GroupIconCatalog
 import com.hectorzaga.tarjeterodigital.ui.theme.TarjeteroColors
@@ -110,6 +112,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
     var showPerspectiveSheet by remember { mutableStateOf(false) }
     var showSettingsScreen by remember { mutableStateOf(false) }
     var showCreateGroupDialog by remember { mutableStateOf(false) }
+    var showReorderGroupsDialog by remember { mutableStateOf(false) }
     var editingGroup by remember { mutableStateOf<CardGroupEntity?>(null) }
     var editingCardId by remember { mutableStateOf<Long?>(null) }
     var deletingCard by remember { mutableStateOf<BusinessCardEntity?>(null) }
@@ -128,6 +131,10 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
 
     val currentGroup: CardGroupEntity? = state.groups.getOrNull(pagerState.currentPage)
         ?: state.groups.firstOrNull()
+    val addCardTargetGroup: CardGroupEntity? = when {
+        currentGroup != null && !currentGroup.isUncategorized -> currentGroup
+        else -> state.normalGroups.firstOrNull() ?: currentGroup
+    }
 
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage ?: return@LaunchedEffect
@@ -452,7 +459,11 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                                                     scope.launch { pagerState.animateScrollToPage(index) }
                                                 },
                                                 onLongClick = {
-                                                    editingGroup = group
+                                                    if (group.isUncategorized) {
+                                                        viewModel.showMessage("\"Sin carpeta\" desaparece automáticamente al mover sus tarjetas")
+                                                    } else {
+                                                        editingGroup = group
+                                                    }
                                                 }
                                             )
                                     ) {
@@ -489,6 +500,35 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = if (isSelected) accent else colors.textMuted
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (state.normalGroups.size > 1) {
+                                    item(key = "reorder_groups_action") {
+                                        Surface(
+                                            onClick = { showReorderGroupsDialog = true },
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = colors.surfaceCard,
+                                            border = BorderStroke(1.dp, colors.outlineGhost)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.SwapHoriz,
+                                                    contentDescription = "Ordenar carpetas",
+                                                    tint = colors.textMuted,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = "Ordenar",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = colors.textMuted
                                                 )
                                             }
                                         }
@@ -670,9 +710,9 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
             }
         }
 
-        if (showAddCardSheet && currentGroup != null) {
+        if (showAddCardSheet && addCardTargetGroup != null) {
             AddCardSheet(
-                groupName = currentGroup.name,
+                groupName = addCardTargetGroup.name,
                 frontUri = pendingFrontUri,
                 backUri = pendingBackUri,
                 onScanBothSides = {
@@ -691,7 +731,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                 onClearFront = { pendingFrontUri = null },
                 onClearBack = { pendingBackUri = null },
                 onSaveCard = {
-                    val targetGroupId = currentGroup.id
+                    val targetGroupId = addCardTargetGroup.id
                     showAddCardSheet = false
                     viewModel.createCardFromUris(
                         groupId = targetGroupId,
@@ -727,10 +767,21 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
             )
         }
 
+        if (showReorderGroupsDialog) {
+            ReorderGroupsDialog(
+                groups = state.normalGroups,
+                onDismiss = { showReorderGroupsDialog = false },
+                onSaveOrder = { orderedIds ->
+                    viewModel.reorderGroups(orderedIds)
+                    showReorderGroupsDialog = false
+                }
+            )
+        }
+
         editingGroup?.let { group ->
             GroupEditorDialog(
                 existingGroup = group,
-                canDelete = state.groups.size > 1,
+                canDelete = state.normalGroups.size > 1,
                 recentColors = state.appearance.recentColors,
                 onDismiss = { editingGroup = null },
                 onSave = { name, iconKey, colorHex ->
@@ -746,9 +797,14 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
 
         val editingCard = editingCardId?.let { id -> state.allCards.firstOrNull { it.id == id } }
         editingCard?.let { card ->
+            val selectableGroups = if (card.groupId == CardGroupEntity.UNCATEGORIZED_ID) {
+                listOf(CardGroupEntity.uncategorized()) + state.normalGroups
+            } else {
+                state.normalGroups
+            }
             EditCardDialog(
                 card = card,
-                groups = state.groups,
+                groups = selectableGroups,
                 onReplaceFrontScan = {
                     launchDocumentScanner(pageLimit = 1, target = ScanTarget.EDIT_CARD_FRONT)
                 },
