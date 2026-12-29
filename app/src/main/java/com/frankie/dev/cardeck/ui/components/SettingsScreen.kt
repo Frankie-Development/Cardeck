@@ -405,14 +405,14 @@ fun SettingsScreen(
                     ActionSettingsRow(
                         icon = Icons.Rounded.Upload,
                         title = "Restaurar desde respaldo (.zip)",
-                        description = "Importa grupos, contactos y fotos desde un archivo de respaldo previo",
+                        description = "Importa grupos, contactos, fotos y configuración desde un respaldo previo",
                         onClick = onImportBackupClick
                     )
                     HorizontalDivider(color = colors.outlineGhost)
                     ActionSettingsRow(
                         icon = Icons.Rounded.Download,
                         title = "Crear archivo de respaldo (.zip)",
-                        description = "Guarda $cardsCount tarjetas, $groupsCount grupos y todas sus fotos en un archivo",
+                        description = "Guarda $cardsCount tarjetas, $groupsCount grupos, fotos y toda tu configuración",
                         onClick = onExportBackupClick
                     )
                     HorizontalDivider(color = colors.outlineGhost)

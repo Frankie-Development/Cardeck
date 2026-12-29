@@ -252,8 +252,13 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _processingState.value = true to "Creando archivo de respaldo..."
             try {
-                val summary = backupManager.exportToUri(targetUri, uiState.value.allCards)
-                _snackbarMessage.value = "Respaldo guardado (${summary.cardsCount} tarjetas, ${summary.imagesCount} fotos)"
+                val summary = backupManager.exportToUri(
+                    targetUri = targetUri,
+                    cards = uiState.value.allCards,
+                    appearance = _appearance.value,
+                    cascade = _cascadeSettings.value
+                )
+                _snackbarMessage.value = "Respaldo guardado (${summary.cardsCount} tarjetas, ${summary.imagesCount} fotos y configuración)"
             } catch (e: Exception) {
                 _snackbarMessage.value = "Error al exportar respaldo: ${e.message ?: "desconocido"}"
             } finally {
@@ -267,7 +272,16 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
             _processingState.value = true to "Restaurando respaldo..."
             try {
                 val summary = backupManager.importFromUri(sourceUri)
-                _snackbarMessage.value = "Restaurado: ${summary.cardsCount} tarjetas y ${summary.groupsCount} grupos"
+                summary.restoredAppearance?.let { restored ->
+                    _appearance.value = restored
+                    appearancePrefs.save(restored)
+                }
+                summary.restoredCascade?.let { restored ->
+                    _cascadeSettings.value = restored
+                    cascadePrefs.save(restored)
+                }
+                val configSuffix = if (summary.restoredAppearance != null) " y configuración" else ""
+                _snackbarMessage.value = "Restaurado: ${summary.cardsCount} tarjetas, ${summary.groupsCount} grupos$configSuffix"
             } catch (e: Exception) {
                 _snackbarMessage.value = "Error al restaurar respaldo: ${e.message ?: "archivo inválido"}"
             } finally {
