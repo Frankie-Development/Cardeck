@@ -44,6 +44,36 @@ extra["formatTarjeteroApkFileName"] = { appSlug: String, appVersion: String, abi
     }
 }
 
+val keystoreFile = rootProject.file("keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystoreFile.exists()) {
+        keystoreFile.inputStream().use { load(it) }
+    }
+}
+val appKeystoreFile: String? = listOfNotNull(
+    System.getenv("ANDROID_KEYSTORE_PATH")?.trim()?.takeIf { it.isNotEmpty() },
+    keystoreProps.getProperty("storeFile")?.trim()?.takeIf { it.isNotEmpty() }
+).firstOrNull { rootProject.file(it).exists() }
+val appKeystorePassword: String? = (
+    System.getenv("ANDROID_KEYSTORE_PASSWORD")
+        ?: keystoreProps.getProperty("storePassword")
+    )?.takeIf { it.isNotEmpty() }
+val appKeyAlias: String? = (
+    System.getenv("ANDROID_KEY_ALIAS")
+        ?: keystoreProps.getProperty("keyAlias")
+    )?.trim()?.takeIf { it.isNotEmpty() }
+val appKeyPassword: String? = (
+    System.getenv("ANDROID_KEY_PASSWORD")
+        ?: keystoreProps.getProperty("keyPassword")
+    )?.takeIf { it.isNotEmpty() }
+
+extra["appHasReleaseSigning"] =
+    appKeystoreFile != null && appKeystorePassword != null && appKeyAlias != null && appKeyPassword != null
+extra["appKeystoreFile"] = appKeystoreFile ?: ""
+extra["appKeystorePassword"] = appKeystorePassword ?: ""
+extra["appKeyAlias"] = appKeyAlias ?: ""
+extra["appKeyPassword"] = appKeyPassword ?: ""
+
 plugins {
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.kotlin.android) apply false

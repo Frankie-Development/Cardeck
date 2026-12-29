@@ -40,9 +40,28 @@ android {
         }
     }
 
+    val hasReleaseSigning = rootProject.extra["appHasReleaseSigning"] as Boolean
+    if (hasReleaseSigning) {
+        signingConfigs {
+            create("release") {
+                storeFile = rootProject.file(rootProject.extra["appKeystoreFile"] as String)
+                storePassword = rootProject.extra["appKeystorePassword"] as String
+                keyAlias = rootProject.extra["appKeyAlias"] as String
+                keyPassword = rootProject.extra["appKeyPassword"] as String
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             if (appPreReleaseSuffix.isNotEmpty()) versionNameSuffix = "-$appPreReleaseSuffix"
             isMinifyEnabled = true
             isShrinkResources = true
