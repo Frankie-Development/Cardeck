@@ -30,6 +30,7 @@ import kotlinx.coroutines.withContext
 data class TarjeteroUiState(
     val groups: List<CardGroupEntity> = emptyList(),
     val allCards: List<BusinessCardEntity> = emptyList(),
+    val filteredCards: List<BusinessCardEntity> = emptyList(),
     val cardsByGroup: Map<Long, List<BusinessCardEntity>> = emptyMap(),
     val focusedCardId: Long? = null,
     val isCardFlipped: Boolean = false,
@@ -103,7 +104,8 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
         TarjeteroUiState(
             groups = groups,
             allCards = cards,
-            cardsByGroup = filteredCards.groupBy { it.groupId },
+            filteredCards = filteredCards,
+            cardsByGroup = cards.groupBy { it.groupId },
             focusedCardId = focusedId,
             isCardFlipped = isFlipped,
             searchQuery = query,
@@ -395,12 +397,18 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
 
                 val updatedFront = if (isFront) newPath else card.frontImagePath
                 val updatedBack = if (isFront) card.backImagePath else newPath
+                val updatedAccent = if (isFront) {
+                    withContext(Dispatchers.IO) { CardAutoCropper.extractAccentColorHex(updatedFront) }
+                } else {
+                    card.accentColorHex
+                }
                 val ocr = ocrProcessor.processCardSides(updatedFront, updatedBack)
                 val parsed = ocr.parsed
 
                 val merged = card.copy(
                     frontImagePath = updatedFront,
                     backImagePath = updatedBack,
+                    accentColorHex = updatedAccent,
                     fullName = card.fullName.ifBlank { parsed.fullName },
                     jobTitle = card.jobTitle.ifBlank { parsed.jobTitle },
                     company = card.company.ifBlank { parsed.company },
@@ -414,7 +422,7 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
                     updatedAt = System.currentTimeMillis()
                 )
                 dao.updateCard(merged)
-                _snackbarMessage.value = if (isFront) "Frente actualizado con OCR" else "Reverso agregado con OCR"
+                _snackbarMessage.value = if (isFront) "Anverso actualizado con OCR" else "Reverso actualizado con OCR"
             } catch (e: Exception) {
                 _snackbarMessage.value = "Error al actualizar imagen: ${e.message ?: "desconocido"}"
             } finally {

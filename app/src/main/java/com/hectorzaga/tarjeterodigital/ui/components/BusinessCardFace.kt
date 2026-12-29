@@ -76,7 +76,7 @@ fun BusinessCardFace(
             if (!imagePath.isNullOrBlank() && File(imagePath).exists()) {
                 AsyncImage(
                     model = File(imagePath),
-                    contentDescription = if (isBackSide) "Reverso de ${card.displayTitle}" else "Frente de ${card.displayTitle}",
+                    contentDescription = if (isBackSide) "Reverso de ${card.displayTitle}" else "Anverso de ${card.displayTitle}",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()

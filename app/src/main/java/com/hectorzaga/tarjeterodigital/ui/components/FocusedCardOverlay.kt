@@ -161,7 +161,7 @@ fun FocusedCardOverlay(
                 }
                 Column {
                     Text(
-                        text = if (isFlipped) "Reverso" else "Frente",
+                        text = if (isFlipped) "Reverso" else "Anverso",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -210,6 +210,9 @@ fun FocusedCardOverlay(
                 verticalArrangement = Arrangement.Center
             ) {
                 val showBack = rotationYAnim > 90f
+                // Desvanecer la sombra hardware en cuanto inicia el giro (20°..160°) para evitar
+                // el artefacto de sombra triangular de Android RenderNode/Skia durante el giro 3D.
+                val flatShadowFactor = ((abs(rotationYAnim - 90f) - 70f) / 20f).coerceIn(0f, 1f)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -230,8 +233,8 @@ fun FocusedCardOverlay(
                         .clickable { onToggleFlip() }
                         .graphicsLayer {
                             rotationY = rotationYAnim
-                            cameraDistance = 18f * density.density
-                            shadowElevation = with(density) { 18.dp.toPx() }
+                            cameraDistance = 24f * density.density
+                            shadowElevation = with(density) { (12f * flatShadowFactor).dp.toPx() }
                             shape = RoundedCornerShape(22.dp)
                             clip = true
                         }
@@ -281,7 +284,7 @@ fun FocusedCardOverlay(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = if (isFlipped) "Ver frente" else "Girar al reverso",
+                            text = if (isFlipped) "Ver anverso" else "Girar al reverso",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Medium
                         )
@@ -630,7 +633,7 @@ private fun ContactBottomPanel(
                             ) {
                                 if (card.rawFrontText.isNotBlank()) {
                                     Text(
-                                        text = "FRENTE",
+                                        text = "ANVERSO",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary,
                                         fontWeight = FontWeight.Bold

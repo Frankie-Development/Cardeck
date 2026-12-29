@@ -9,11 +9,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -24,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -46,24 +44,34 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hectorzaga.tarjeterodigital.data.CardGroupEntity
 import com.hectorzaga.tarjeterodigital.ui.model.GroupIconCatalog
+import com.hectorzaga.tarjeterodigital.ui.theme.AccentContrastUtils
+import com.hectorzaga.tarjeterodigital.ui.theme.TarjeteroColors
 
 @Composable
 fun GroupEditorDialog(
     existingGroup: CardGroupEntity? = null,
     canDelete: Boolean = false,
+    recentColors: List<String> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (name: String, iconKey: String, colorHex: String) -> Unit,
     onDelete: (() -> Unit)? = null
 ) {
+    val colors = TarjeteroColors.current
     var name by remember(existingGroup) { mutableStateOf(existingGroup?.name ?: "") }
     var selectedIcon by remember(existingGroup) { mutableStateOf(existingGroup?.iconKey ?: "work") }
     var selectedColorHex by remember(existingGroup) {
         mutableStateOf(existingGroup?.accentColorHex ?: GroupIconCatalog.accentColors.first())
     }
+    var showCustomColorPicker by remember { mutableStateOf(false) }
+
     val selectedColor = GroupIconCatalog.parseColor(selectedColorHex)
+    val isCustomSelected = GroupIconCatalog.accentColors.none { it.equals(selectedColorHex, ignoreCase = true) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = colors.surfaceCard,
+        titleContentColor = colors.textPrimary,
+        textContentColor = colors.textPrimary,
         title = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -73,6 +81,7 @@ fun GroupEditorDialog(
                 Text(
                     text = if (existingGroup == null) "Nuevo grupo" else "Editar grupo",
                     style = MaterialTheme.typography.titleLarge,
+                    color = colors.textPrimary,
                     fontWeight = FontWeight.Bold
                 )
                 if (existingGroup != null && canDelete && onDelete != null) {
@@ -80,7 +89,7 @@ fun GroupEditorDialog(
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
                             contentDescription = "Eliminar grupo",
-                            tint = MaterialTheme.colorScheme.error,
+                            tint = colors.redError,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -98,29 +107,68 @@ fun GroupEditorDialog(
                     label = { Text("Nombre del grupo") },
                     placeholder = { Text("Ej. Proveedores, Diseño, Médicos...") },
                     singleLine = true,
+                    colors = TarjeteroColors.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 Text(
                     text = "Color del grupo",
                     style = MaterialTheme.typography.labelLarge,
+                    color = colors.textPrimary,
                     fontWeight = FontWeight.Medium
                 )
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(vertical = 2.dp)
                 ) {
+                    // Botón de selector de color personalizado (con tecnología de contraste WCAG integrada)
+                    item {
+                        val onCustomColor = AccentContrastUtils.pickContrastingOnColor(selectedColor)
+                        val customContrast = AccentContrastUtils.contrastRatio(selectedColor, colors.surfaceCard)
+                        val customBorderColor = when {
+                            isCustomSelected && customContrast < 1.8f -> colors.textPrimary
+                            isCustomSelected -> onCustomColor
+                            else -> colors.outlineGhost
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(if (isCustomSelected) selectedColor else colors.surfaceElevated)
+                                .border(
+                                    width = if (isCustomSelected) 2.5.dp else 1.dp,
+                                    color = customBorderColor,
+                                    shape = CircleShape
+                                )
+                                .clickable { showCustomColorPicker = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Colorize,
+                                contentDescription = "Color personalizado",
+                                tint = if (isCustomSelected) onCustomColor else colors.textPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
                     items(GroupIconCatalog.accentColors) { hex ->
                         val color = GroupIconCatalog.parseColor(hex)
                         val isSelected = hex.equals(selectedColorHex, ignoreCase = true)
+                        val onSwatch = AccentContrastUtils.pickContrastingOnColor(color)
+                        val swatchContrast = AccentContrastUtils.contrastRatio(color, colors.surfaceCard)
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(36.dp)
                                 .clip(CircleShape)
                                 .background(color)
                                 .border(
-                                    width = if (isSelected) 2.5.dp else 0.dp,
-                                    color = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                    width = if (isSelected) 2.5.dp else 1.dp,
+                                    color = if (isSelected) {
+                                        if (swatchContrast < 1.8f) colors.textPrimary else onSwatch
+                                    } else {
+                                        colors.outlineGhost.copy(alpha = 0.65f)
+                                    },
                                     shape = CircleShape
                                 )
                                 .clickable { selectedColorHex = hex },
@@ -130,7 +178,7 @@ fun GroupEditorDialog(
                                 Icon(
                                     imageVector = Icons.Rounded.Check,
                                     contentDescription = null,
-                                    tint = Color.White,
+                                    tint = onSwatch,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -141,6 +189,7 @@ fun GroupEditorDialog(
                 Text(
                     text = "Icono del grupo",
                     style = MaterialTheme.typography.labelLarge,
+                    color = colors.textPrimary,
                     fontWeight = FontWeight.Medium
                 )
                 LazyVerticalGrid(
@@ -153,14 +202,24 @@ fun GroupEditorDialog(
                 ) {
                     items(GroupIconCatalog.options) { option ->
                         val isSelected = option.key == selectedIcon
+                        val readableIconTint = AccentContrastUtils.resolveReadableAccentContent(
+                            accent = selectedColor,
+                            darkTheme = colors.isDarkTheme,
+                            surfaceColor = colors.surfaceCard
+                        )
+                        val outlineTint = AccentContrastUtils.resolveAccentOutline(
+                            accent = selectedColor,
+                            darkTheme = colors.isDarkTheme,
+                            surfaceColor = colors.surfaceCard
+                        )
                         Surface(
                             onClick = { selectedIcon = option.key },
                             shape = RoundedCornerShape(14.dp),
                             color = if (isSelected) selectedColor.copy(alpha = 0.22f)
-                            else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            else colors.surfaceElevated,
                             border = BorderStroke(
                                 width = if (isSelected) 1.5.dp else 0.dp,
-                                color = if (isSelected) selectedColor else Color.Transparent
+                                color = if (isSelected) outlineTint else Color.Transparent
                             ),
                             modifier = Modifier.size(48.dp)
                         ) {
@@ -168,7 +227,7 @@ fun GroupEditorDialog(
                                 Icon(
                                     imageVector = option.icon,
                                     contentDescription = option.label,
-                                    tint = if (isSelected) selectedColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (isSelected) readableIconTint else colors.textMuted,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -180,15 +239,28 @@ fun GroupEditorDialog(
         confirmButton = {
             Button(
                 onClick = { onSave(name.trim(), selectedIcon, selectedColorHex) },
-                enabled = name.isNotBlank()
+                enabled = name.isNotBlank(),
+                colors = TarjeteroColors.filledButtonColors(),
+                border = TarjeteroColors.filledButtonBorder()
             ) {
                 Text("Guardar")
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancelar")
+                Text("Cancelar", color = colors.textMuted)
             }
         }
     )
+
+    if (showCustomColorPicker) {
+        CustomColorPickerSheet(
+            initialColor = selectedColor,
+            recentColors = recentColors,
+            onColorSelected = { picked ->
+                selectedColorHex = AccentContrastUtils.toHexRgb(picked)
+            },
+            onDismissRequest = { showCustomColorPicker = false }
+        )
+    }
 }

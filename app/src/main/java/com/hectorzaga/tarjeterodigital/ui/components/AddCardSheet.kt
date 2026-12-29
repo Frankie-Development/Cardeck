@@ -104,7 +104,7 @@ fun AddCardSheet(
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    text = "Escanear frente y reverso (Cámara)",
+                    text = "Escanear anverso y reverso (Cámara)",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -115,14 +115,14 @@ fun AddCardSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 CardSideSlot(
-                    label = "Frente",
+                    label = "Anverso",
                     uri = frontUri,
                     onPick = onPickFrontGallery,
                     onClear = onClearFront,
                     modifier = Modifier.weight(1f)
                 )
                 CardSideSlot(
-                    label = "Reverso (opcional)",
+                    label = "Reverso",
                     uri = backUri,
                     onPick = onPickBackGallery,
                     onClear = onClearBack,

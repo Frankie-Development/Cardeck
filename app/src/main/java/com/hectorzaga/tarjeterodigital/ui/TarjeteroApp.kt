@@ -92,7 +92,9 @@ import java.util.Locale
 
 private enum class ScanTarget {
     NEW_CARD,
-    ATTACH_BACK_TO_FOCUSED
+    ATTACH_BACK_TO_FOCUSED,
+    EDIT_CARD_FRONT,
+    EDIT_CARD_BACK
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -109,7 +111,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
     var showSettingsScreen by remember { mutableStateOf(false) }
     var showCreateGroupDialog by remember { mutableStateOf(false) }
     var editingGroup by remember { mutableStateOf<CardGroupEntity?>(null) }
-    var editingCard by remember { mutableStateOf<BusinessCardEntity?>(null) }
+    var editingCardId by remember { mutableStateOf<Long?>(null) }
     var deletingCard by remember { mutableStateOf<BusinessCardEntity?>(null) }
 
     var showAddCardSheet by remember { mutableStateOf(false) }
@@ -184,6 +186,30 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                             )
                         }
                     }
+                    ScanTarget.EDIT_CARD_FRONT -> {
+                        val targetId = editingCardId
+                        val uri = pages.firstOrNull()?.imageUri
+                        if (targetId != null && uri != null) {
+                            viewModel.attachSideImage(
+                                cardId = targetId,
+                                isFront = true,
+                                uri = uri,
+                                applyAutoCrop = false
+                            )
+                        }
+                    }
+                    ScanTarget.EDIT_CARD_BACK -> {
+                        val targetId = editingCardId
+                        val uri = pages.firstOrNull()?.imageUri
+                        if (targetId != null && uri != null) {
+                            viewModel.attachSideImage(
+                                cardId = targetId,
+                                isFront = false,
+                                uri = uri,
+                                applyAutoCrop = false
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -204,6 +230,34 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
         if (uri != null) {
             pendingBackUri = uri
             pendingBackAutoCrop = true
+        }
+    }
+
+    val editFrontGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        val targetId = editingCardId
+        if (targetId != null && uri != null) {
+            viewModel.attachSideImage(
+                cardId = targetId,
+                isFront = true,
+                uri = uri,
+                applyAutoCrop = true
+            )
+        }
+    }
+
+    val editBackGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        val targetId = editingCardId
+        if (targetId != null && uri != null) {
+            viewModel.attachSideImage(
+                cardId = targetId,
+                isFront = false,
+                uri = uri,
+                applyAutoCrop = true
+            )
         }
     }
 
@@ -368,14 +422,15 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                             )
                         }
 
-                        // Selector horizontal de grupos con íconos
+                        // Selector horizontal de carpetas con íconos (se deselecciona durante búsqueda global)
+                        val isGlobalSearch = state.searchQuery.isNotBlank()
                         if (state.groups.isNotEmpty()) {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 itemsIndexed(state.groups, key = { _, g -> g.id }) { index, group ->
-                                    val isSelected = index == pagerState.currentPage
+                                    val isSelected = !isGlobalSearch && index == pagerState.currentPage
                                     val accent = GroupIconCatalog.parseColor(group.accentColorHex, colors.accent)
                                     val count = state.cardsByGroup[group.id]?.size ?: 0
 
@@ -390,6 +445,10 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                                             .clip(RoundedCornerShape(16.dp))
                                             .combinedClickable(
                                                 onClick = {
+                                                    if (isGlobalSearch) {
+                                                        viewModel.updateSearchQuery("")
+                                                        showSearchBar = false
+                                                    }
                                                     scope.launch { pagerState.animateScrollToPage(index) }
                                                 },
                                                 onLongClick = {
@@ -438,8 +497,54 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                             }
                         }
 
-                        // Pager horizontal para swipe de grupo en grupo
-                        if (state.groups.isNotEmpty()) {
+                        // Búsqueda global en todas las carpetas o Pager horizontal de carpeta en carpeta
+                        if (isGlobalSearch) {
+                            if (state.filteredCards.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 32.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Search,
+                                            contentDescription = null,
+                                            tint = colors.textMuted,
+                                            modifier = Modifier.size(44.dp)
+                                        )
+                                        Text(
+                                            text = "Sin resultados para \"${state.searchQuery.trim()}\"",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = colors.textPrimary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "Se buscó en todas las carpetas",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textMuted
+                                        )
+                                    }
+                                }
+                            } else {
+                                CardCascade3D(
+                                    cards = state.filteredCards,
+                                    groupName = "Todas las carpetas",
+                                    settings = state.cascadeSettings,
+                                    onCardClick = { card -> viewModel.focusCard(card.id) },
+                                    onAddCardClick = {
+                                        pendingFrontUri = null
+                                        pendingBackUri = null
+                                        showAddCardSheet = true
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        } else if (state.groups.isNotEmpty()) {
                             HorizontalPager(
                                 state = pagerState,
                                 modifier = Modifier.weight(1f)
@@ -514,7 +619,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                             onClose = viewModel::clearFocus,
                             onToggleFlip = viewModel::toggleFlip,
                             onToggleFavorite = { viewModel.toggleFavorite(focusedCard) },
-                            onEditCard = { editingCard = focusedCard },
+                            onEditCard = { editingCardId = focusedCard.id },
                             onDeleteCard = { deletingCard = focusedCard },
                             onReRunOcr = { viewModel.reRunOcr(focusedCard.id) },
                             onAddOrReplaceBack = {
@@ -613,6 +718,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
         if (showCreateGroupDialog) {
             GroupEditorDialog(
                 existingGroup = null,
+                recentColors = state.appearance.recentColors,
                 onDismiss = { showCreateGroupDialog = false },
                 onSave = { name, iconKey, colorHex ->
                     viewModel.createGroup(name, iconKey, colorHex)
@@ -625,6 +731,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
             GroupEditorDialog(
                 existingGroup = group,
                 canDelete = state.groups.size > 1,
+                recentColors = state.appearance.recentColors,
                 onDismiss = { editingGroup = null },
                 onSave = { name, iconKey, colorHex ->
                     viewModel.updateGroup(group, name, iconKey, colorHex)
@@ -637,14 +744,31 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
             )
         }
 
+        val editingCard = editingCardId?.let { id -> state.allCards.firstOrNull { it.id == id } }
         editingCard?.let { card ->
             EditCardDialog(
                 card = card,
                 groups = state.groups,
-                onDismiss = { editingCard = null },
+                onReplaceFrontScan = {
+                    launchDocumentScanner(pageLimit = 1, target = ScanTarget.EDIT_CARD_FRONT)
+                },
+                onReplaceFrontGallery = {
+                    editFrontGalleryLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                onReplaceBackScan = {
+                    launchDocumentScanner(pageLimit = 1, target = ScanTarget.EDIT_CARD_BACK)
+                },
+                onReplaceBackGallery = {
+                    editBackGalleryLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                onDismiss = { editingCardId = null },
                 onSave = { updated ->
                     viewModel.updateCard(updated)
-                    editingCard = null
+                    editingCardId = null
                 }
             )
         }
