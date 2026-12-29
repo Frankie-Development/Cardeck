@@ -65,10 +65,11 @@ data class AppUpdateUiState(
  * y gestiona la descarga + instalación vía FileProvider.
  */
 object AppUpdateManager {
-    const val GITHUB_OWNER = "FrankieTechnologies"
+    const val GITHUB_OWNER = "Frankie-Development"
     const val GITHUB_REPO = "Cardeck"
+    const val GITHUB_REPO_ID = 1516652283L
     private const val RELEASES_API_URL =
-        "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases?per_page=15"
+        "https://api.github.com/repositories/$GITHUB_REPO_ID/releases?per_page=15"
 
     private val _state = MutableStateFlow(AppUpdateUiState())
     val state: StateFlow<AppUpdateUiState> = _state.asStateFlow()

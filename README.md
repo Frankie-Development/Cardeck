@@ -12,7 +12,7 @@ Aplicación Android (Kotlin + Jetpack Compose + Material 3) para digitalizar, or
 - **Modo Foco y giro 3D:** Toca una tarjeta para enfocarla y girarla en 3D (180°) entre anverso y reverso.
 - **OCR y detección de QR:** Reconocimiento de texto con **ML Kit Text Recognition** y lectura/reconstrucción de códigos QR con **ZXing**.
 - **Panel inferior de contacto y edición en línea:** Acciones rápidas (llamar, WhatsApp, correo, web, copiar, guardar en Contactos de Android) y edición directa de todos los campos.
-- **Actualizaciones vía GitHub Releases:** Detección automática de nuevas versiones publicadas en GitHub (`FrankieTechnologies/Cardeck`), con descarga e instalación del APK correspondiente al ABI del dispositivo.
+- **Actualizaciones vía GitHub Releases:** Detección automática de nuevas versiones publicadas en GitHub (`Frankie-Development/Cardeck`), con descarga e instalación del APK correspondiente al ABI del dispositivo.
 - **Respaldo `.zip`:** Exportación e importación local de carpetas, tarjetas, códigos QR e imágenes.
 
 ## Requisitos de compilación
