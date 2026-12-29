@@ -35,7 +35,7 @@ extra["appVersionCode"] = appVersionCode
 extra["appPreReleaseSuffix"] = appPreReleaseSuffix
 extra["appBuildId"] = appBuildId
 
-extra["formatTarjeteroApkFileName"] = { appSlug: String, appVersion: String, abi: String?, buildTypeName: String ->
+extra["formatCardeckApkFileName"] = { appSlug: String, appVersion: String, abi: String?, buildTypeName: String ->
     val suffix = if (buildTypeName == "release") "" else "-$buildTypeName"
     if (abi.isNullOrBlank()) {
         "$appSlug-$appVersion$suffix.apk"

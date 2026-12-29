@@ -24,8 +24,8 @@ on:
 # Variables de plantilla: al reutilizar este workflow en otro repo Android,
 # solo cambia APP_NAME y APK_PREFIX.
 env:
-  APP_NAME: "Tarjetero Digital"
-  APK_PREFIX: "TarjeteroDigital"
+  APP_NAME: "Cardeck"
+  APK_PREFIX: "Cardeck"
 
 permissions:
   contents: write

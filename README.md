@@ -1,23 +1,25 @@
-# Tarjetero Digital (Android)
+# Cardeck (Android)
 
-Aplicación Android (Kotlin + Jetpack Compose + Material 3) para digitalizar, organizar y consultar tarjetas de presentación en una cascada interactiva en 3D.
+Aplicación Android (Kotlin + Jetpack Compose + Material 3) para digitalizar, organizar y consultar tarjetas de presentación en una vista 3D interactiva (cascada o carrusel horizontal).
 
 ## Características principales
 
-- **Cascada 3D interactiva:** Vista tipo billetera en cascada con perspectiva 3D, profundidad y desplazamiento fluido.
-- **Grupos con iconos y swipe horizontal:** Organiza tus tarjetas en grupos personalizables (icono y color) y navega entre ellos deslizando horizontalmente.
-- **Captura y recorte automático (ambas caras):**
-  - Escáner inteligente con **Google ML Kit Document Scanner** (detección automática de bordes y perspectiva para frente y reverso, con soporte de cámara y galería).
-  - Carga directa desde galería con recorte automático de bordes (`CardAutoCropper`).
-- **Modo Foco y giro 3D:** Al tocar una tarjeta, esta pasa a foco mientras las demás desaparecen; puedes girarla en 3D (180°) para ver frente y reverso.
-- **Reconocimiento de texto tipo Google Lens (ML Kit Text Recognition):** Extrae automáticamente texto de ambas caras y clasifica nombre, cargo, empresa, teléfonos, correos, sitios web, redes sociales y dirección.
-- **Panel inferior de contacto:** Hoja deslizable desde la parte inferior que agrupa toda la información en texto plano y acciones rápidas (llamar, WhatsApp, correo, web, copiar, guardar en Contactos de Android y editar).
+- **Cascada 3D y Carrusel horizontal:** Vista tipo mazo/billetera en cascada o carrusel horizontal con perspectiva 3D ajustable y desplazamiento fluido.
+- **Carpetas con íconos y organización:** Organiza tus tarjetas en carpetas personalizables (ícono y color con contraste WCAG), reordénalas, deselecciona la carpeta activa para ver todas tus tarjetas o usa `Sin carpeta` automática al eliminar una carpeta.
+- **Captura y recorte automático (anverso y reverso):**
+  - Escáner inteligente con **Google ML Kit Document Scanner** (detección automática de bordes y perspectiva para anverso y reverso, con soporte de cámara y galería).
+  - Relación de aspecto adaptable y recambio rápido de foto desde la misma tarjeta.
+- **Modo Foco y giro 3D:** Toca una tarjeta para enfocarla y girarla en 3D (180°) entre anverso y reverso.
+- **OCR y detección de QR:** Reconocimiento de texto con **ML Kit Text Recognition** y lectura/reconstrucción de códigos QR con **ZXing**.
+- **Panel inferior de contacto y edición en línea:** Acciones rápidas (llamar, WhatsApp, correo, web, copiar, guardar en Contactos de Android) y edición directa de todos los campos.
+- **Actualizaciones vía GitHub Releases:** Detección automática de nuevas versiones publicadas en GitHub (`HectorZaGa/cardeck`), con descarga e instalación del APK correspondiente al ABI del dispositivo.
+- **Respaldo `.zip`:** Exportación e importación local de carpetas, tarjetas, códigos QR e imágenes.
 
 ## Requisitos de compilación
 
-- **JDK 17**
-- **Android SDK** (compileSdk 35, minSdk 26)
-- **Gradle 8.10.2** (incluido vía wrapper)
+- **JDK 21**
+- **Android SDK** (`compileSdk 35`, `minSdk 26`)
+- **Gradle Wrapper** (incluido en el proyecto)
 
 ## Compilación
 
@@ -25,12 +27,12 @@ Aplicación Android (Kotlin + Jetpack Compose + Material 3) para digitalizar, or
 # Compilar APK Debug
 .\gradlew.bat assembleDebug
 
-# Compilar APK Release
+# Compilar APK Release (splits ABI + universal)
 .\gradlew.bat assembleRelease
 ```
 
-## Convenciones del repositorio
+## Releases y firma
 
-Este repositorio sigue los estándares de `REPO_STANDARDS.md`:
-- Ramas: `main` (estable) y `develop` (desarrollo diario).
-- Auto-versionado automático mediante `version.properties` y hook global `E:/Github/git-hooks`.
+- Este repositorio está excluido del hook global (`core.hooksPath = .githooks`).
+- El versionado SemVer, los tags `vX.Y.Z`, la compilación de APKs y la publicación de GitHub Releases se gestionan automáticamente mediante `.github/workflows/release.yml` al hacer merge o squash-merge en `main`.
+- La firma fija de Release lee `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` y `ANDROID_KEY_PASSWORD` en GitHub Secrets (o `keystore.properties` en local).

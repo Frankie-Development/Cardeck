@@ -19,6 +19,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "TarjeteroDigital"
+rootProject.name = "Cardeck"
 
 include(":app")

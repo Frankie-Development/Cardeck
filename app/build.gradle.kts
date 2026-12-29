@@ -12,11 +12,11 @@ val appPreReleaseSuffix = rootProject.extra["appPreReleaseSuffix"] as String
 val appBuildId = rootProject.extra["appBuildId"] as String
 
 android {
-    namespace = "com.hectorzaga.tarjeterodigital"
+    namespace = "com.frankie.dev.cardeck"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.hectorzaga.tarjeterodigital"
+        applicationId = "com.frankie.dev.cardeck"
         minSdk = 26
         targetSdk = 35
         versionCode = appVersionCode
@@ -93,17 +93,17 @@ android {
     }
 }
 
-// Configuración de versión única y nombre de APK (TarjeteroDigital-<version>[-<abi>][-debug].apk) para cada split ABI
+// Configuración de versión única y nombre de APK (Cardeck-<version>[-<abi>][-debug].apk) para cada split ABI
 val abiCodes = mapOf("armeabi-v7a" to 1, "arm64-v8a" to 2, "x86_64" to 3)
 @Suppress("UNCHECKED_CAST")
-val formatTarjeteroApkFileName = rootProject.extra["formatTarjeteroApkFileName"] as (String, String, String?, String) -> String
+val formatCardeckApkFileName = rootProject.extra["formatCardeckApkFileName"] as (String, String, String?, String) -> String
 android.applicationVariants.all {
     val variantBuildType = buildType.name
     outputs.map { it as com.android.build.gradle.internal.api.ApkVariantOutputImpl }.forEach { output ->
         val abi = output.getFilter(com.android.build.OutputFile.ABI)
         val abiMultiplier = abiCodes[abi] ?: 0
         output.versionCodeOverride = (android.defaultConfig.versionCode ?: 1) * 10 + abiMultiplier
-        output.outputFileName = formatTarjeteroApkFileName("TarjeteroDigital", appVersionName, abi, variantBuildType)
+        output.outputFileName = formatCardeckApkFileName("Cardeck", appVersionName, abi, variantBuildType)
     }
 }
 

@@ -15,7 +15,7 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
-        android:theme="@style/Theme.TarjeteroDigital">
+        android:theme="@style/Theme.Cardeck">
 
         <meta-data
             android:name="com.google.mlkit.vision.DEPENDENCIES"
@@ -35,7 +35,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:windowSoftInputMode="adjustResize"
-            android:theme="@style/Theme.TarjeteroDigital">
+            android:theme="@style/Theme.Cardeck">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
