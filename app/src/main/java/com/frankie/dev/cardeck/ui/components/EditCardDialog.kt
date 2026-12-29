@@ -76,6 +76,8 @@ fun EditCardDialog(
     var jobTitle by remember(card.id) { mutableStateOf(card.jobTitle) }
     var company by remember(card.id) { mutableStateOf(card.company) }
     var phonesText by remember(card.id) { mutableStateOf(card.phones.joinToString("\n")) }
+    var bankAccountsText by remember(card.id) { mutableStateOf(card.bankAccounts.joinToString("\n")) }
+    var interbankAccountsText by remember(card.id) { mutableStateOf(card.interbankAccounts.joinToString("\n")) }
     var emailsText by remember(card.id) { mutableStateOf(card.emails.joinToString("\n")) }
     var websitesText by remember(card.id) { mutableStateOf(card.websites.joinToString("\n")) }
     var socialsText by remember(card.id) { mutableStateOf(card.socials.joinToString("\n")) }
@@ -207,6 +209,26 @@ fun EditCardDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
+                    value = bankAccountsText,
+                    onValueChange = { bankAccountsText = it },
+                    label = { Text("Cuentas bancarias (una por línea)") },
+                    maxLines = 3,
+                    shape = CardeckColors.inputShape,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = CardeckColors.outlinedTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = interbankAccountsText,
+                    onValueChange = { interbankAccountsText = it },
+                    label = { Text("Cuentas interbancarias CCI (una por línea)") },
+                    maxLines = 3,
+                    shape = CardeckColors.inputShape,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = CardeckColors.outlinedTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
                     value = emailsText,
                     onValueChange = { emailsText = it },
                     label = { Text("Correos (uno por línea)") },
@@ -268,6 +290,8 @@ fun EditCardDialog(
                             jobTitle = jobTitle.trim(),
                             company = company.trim(),
                             phonesJson = BusinessCardEntity.encodeStringList(phonesText.lines()),
+                            bankAccountsJson = BusinessCardEntity.encodeStringList(bankAccountsText.lines()),
+                            interbankAccountsJson = BusinessCardEntity.encodeStringList(interbankAccountsText.lines()),
                             emailsJson = BusinessCardEntity.encodeStringList(emailsText.lines()),
                             websitesJson = BusinessCardEntity.encodeStringList(websitesText.lines()),
                             socialsJson = BusinessCardEntity.encodeStringList(socialsText.lines()),

@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [CardGroupEntity::class, BusinessCardEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class CardeckDatabase : RoomDatabase() {
@@ -41,6 +41,17 @@ abstract class CardeckDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE business_cards ADD COLUMN bankAccountsJson TEXT NOT NULL DEFAULT '[]'"
+                )
+                db.execSQL(
+                    "ALTER TABLE business_cards ADD COLUMN interbankAccountsJson TEXT NOT NULL DEFAULT '[]'"
+                )
+            }
+        }
+
         fun getInstance(context: Context): CardeckDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -48,7 +59,7 @@ abstract class CardeckDatabase : RoomDatabase() {
                     CardeckDatabase::class.java,
                     "cardeck.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

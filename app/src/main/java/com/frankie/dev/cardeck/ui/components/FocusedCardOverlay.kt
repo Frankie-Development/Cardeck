@@ -53,6 +53,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Badge
@@ -83,6 +84,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -575,6 +577,16 @@ private fun InlineEditBottomPanel(
             if (card.phones.isEmpty()) add("") else addAll(card.phones)
         }
     }
+    val bankAccounts = remember(card.id) {
+        mutableStateListOf<String>().apply {
+            if (card.bankAccounts.isEmpty()) add("") else addAll(card.bankAccounts)
+        }
+    }
+    val interbankAccounts = remember(card.id) {
+        mutableStateListOf<String>().apply {
+            if (card.interbankAccounts.isEmpty()) add("") else addAll(card.interbankAccounts)
+        }
+    }
     val emails = remember(card.id) {
         mutableStateListOf<String>().apply {
             if (card.emails.isEmpty()) add("") else addAll(card.emails)
@@ -682,6 +694,8 @@ private fun InlineEditBottomPanel(
                                         jobTitle = jobTitle.trim(),
                                         company = company.trim(),
                                         phonesJson = BusinessCardEntity.encodeStringList(phones),
+                                        bankAccountsJson = BusinessCardEntity.encodeStringList(bankAccounts),
+                                        interbankAccountsJson = BusinessCardEntity.encodeStringList(interbankAccounts),
                                         emailsJson = BusinessCardEntity.encodeStringList(emails),
                                         websitesJson = BusinessCardEntity.encodeStringList(websites),
                                         socialsJson = BusinessCardEntity.encodeStringList(socials),
@@ -834,6 +848,22 @@ private fun InlineEditBottomPanel(
                     values = phones,
                     placeholder = "Ej. +51 999 888 777",
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
+                )
+                RepeatableContactEditSection(
+                    icon = Icons.Rounded.AccountBalance,
+                    itemLabel = "Cuenta bancaria",
+                    addLabel = "Agregar cuenta bancaria",
+                    values = bankAccounts,
+                    placeholder = "Ej. 19138662923056",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
+                RepeatableContactEditSection(
+                    icon = Icons.Rounded.SwapHoriz,
+                    itemLabel = "Cuenta interbancaria (CCI)",
+                    addLabel = "Agregar CCI",
+                    values = interbankAccounts,
+                    placeholder = "Ej. 00219113866292305658",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                 )
                 RepeatableContactEditSection(
                     icon = Icons.Rounded.Email,
@@ -1259,6 +1289,20 @@ private fun ContactBottomPanel(
                             if (card.phones.size > 1) "Teléfono ${idx + 1}" else "Teléfono",
                             phone
                         ) { onCopyText("Teléfono", phone) }
+                    }
+                    card.bankAccounts.forEachIndexed { idx, account ->
+                        ContactTextRow(
+                            Icons.Rounded.AccountBalance,
+                            if (card.bankAccounts.size > 1) "Cuenta bancaria ${idx + 1}" else "Cuenta bancaria",
+                            account
+                        ) { onCopyText("Cuenta bancaria", account) }
+                    }
+                    card.interbankAccounts.forEachIndexed { idx, cci ->
+                        ContactTextRow(
+                            Icons.Rounded.SwapHoriz,
+                            if (card.interbankAccounts.size > 1) "Cuenta interbancaria (CCI) ${idx + 1}" else "Cuenta interbancaria (CCI)",
+                            cci
+                        ) { onCopyText("CCI", cci) }
                     }
                     card.emails.forEachIndexed { idx, email ->
                         ContactTextRow(
@@ -1759,6 +1803,8 @@ private fun launchSaveContactIntent(context: Context, card: BusinessCardEntity) 
         if (card.emails.size > 1) putExtra(ContactsContract.Intents.Insert.SECONDARY_EMAIL, card.emails[1])
         if (card.address.isNotBlank()) putExtra(ContactsContract.Intents.Insert.POSTAL, card.address)
         val extraNotes = buildString {
+            if (card.bankAccounts.isNotEmpty()) appendLine("Cuenta bancaria: ${card.bankAccounts.joinToString(", ")}")
+            if (card.interbankAccounts.isNotEmpty()) appendLine("CCI: ${card.interbankAccounts.joinToString(", ")}")
             if (card.websites.isNotEmpty()) appendLine("Web: ${card.websites.joinToString(", ")}")
             if (card.socials.isNotEmpty()) appendLine("Redes: ${card.socials.joinToString(", ")}")
             if (card.notes.isNotBlank()) appendLine(card.notes)

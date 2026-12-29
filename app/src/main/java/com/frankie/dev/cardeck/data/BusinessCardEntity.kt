@@ -34,6 +34,8 @@ data class BusinessCardEntity(
     val jobTitle: String = "",
     val company: String = "",
     val phonesJson: String = "[]",
+    val bankAccountsJson: String = "[]",
+    val interbankAccountsJson: String = "[]",
     val emailsJson: String = "[]",
     val websitesJson: String = "[]",
     val socialsJson: String = "[]",
@@ -50,6 +52,8 @@ data class BusinessCardEntity(
     val groupIds: List<Long>
         get() = decodeLongList(groupIdsJson).ifEmpty { listOf(groupId) }
     val phones: List<String> get() = decodeStringList(phonesJson)
+    val bankAccounts: List<String> get() = decodeStringList(bankAccountsJson)
+    val interbankAccounts: List<String> get() = decodeStringList(interbankAccountsJson)
     val emails: List<String> get() = decodeStringList(emailsJson)
     val websites: List<String> get() = decodeStringList(websitesJson)
     val socials: List<String> get() = decodeStringList(socialsJson)
@@ -75,6 +79,8 @@ data class BusinessCardEntity(
         if (jobTitle.isNotBlank()) lines += "Cargo: $jobTitle"
         if (company.isNotBlank()) lines += "Empresa: $company"
         phones.forEach { lines += "Teléfono: $it" }
+        bankAccounts.forEach { lines += "Cuenta bancaria: $it" }
+        interbankAccounts.forEach { lines += "Cuenta interbancaria (CCI): $it" }
         emails.forEach { lines += "Correo: $it" }
         websites.forEach { lines += "Web: $it" }
         socials.forEach { lines += "Red social: $it" }

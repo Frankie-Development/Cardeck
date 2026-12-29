@@ -168,6 +168,8 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
                     card.company.lowercase().contains(q) ||
                     card.jobTitle.lowercase().contains(q) ||
                     card.phonesJson.lowercase().contains(q) ||
+                    card.bankAccountsJson.lowercase().contains(q) ||
+                    card.interbankAccountsJson.lowercase().contains(q) ||
                     card.emailsJson.lowercase().contains(q) ||
                     card.rawFrontText.lowercase().contains(q) ||
                     card.rawBackText.lowercase().contains(q)
@@ -844,6 +846,8 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
                     jobTitle = parsed.jobTitle,
                     company = parsed.company,
                     phonesJson = BusinessCardEntity.encodeStringList(parsed.phones),
+                    bankAccountsJson = BusinessCardEntity.encodeStringList(parsed.bankAccounts),
+                    interbankAccountsJson = BusinessCardEntity.encodeStringList(parsed.interbankAccounts),
                     emailsJson = BusinessCardEntity.encodeStringList(parsed.emails),
                     websitesJson = BusinessCardEntity.encodeStringList(parsed.websites),
                     socialsJson = BusinessCardEntity.encodeStringList(parsed.socials),
@@ -918,6 +922,8 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
                     jobTitle = card.jobTitle.ifBlank { parsed.jobTitle },
                     company = card.company.ifBlank { parsed.company },
                     phonesJson = BusinessCardEntity.encodeStringList(mergedPhones),
+                    bankAccountsJson = BusinessCardEntity.encodeStringList((card.bankAccounts + parsed.bankAccounts).distinct()),
+                    interbankAccountsJson = BusinessCardEntity.encodeStringList((card.interbankAccounts + parsed.interbankAccounts).distinct()),
                     emailsJson = BusinessCardEntity.encodeStringList((card.emails + parsed.emails).distinct()),
                     websitesJson = BusinessCardEntity.encodeStringList((card.websites + parsed.websites).distinct()),
                     socialsJson = BusinessCardEntity.encodeStringList((card.socials + parsed.socials).distinct()),
@@ -953,6 +959,8 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
                         jobTitle = parsed.jobTitle.ifBlank { card.jobTitle },
                         company = parsed.company.ifBlank { card.company },
                         phonesJson = BusinessCardEntity.encodeStringList(resolvedPhones),
+                        bankAccountsJson = BusinessCardEntity.encodeStringList(parsed.bankAccounts.ifEmpty { card.bankAccounts }),
+                        interbankAccountsJson = BusinessCardEntity.encodeStringList(parsed.interbankAccounts.ifEmpty { card.interbankAccounts }),
                         emailsJson = BusinessCardEntity.encodeStringList(parsed.emails.ifEmpty { card.emails }),
                         websitesJson = BusinessCardEntity.encodeStringList(parsed.websites.ifEmpty { card.websites }),
                         socialsJson = BusinessCardEntity.encodeStringList(parsed.socials.ifEmpty { card.socials }),

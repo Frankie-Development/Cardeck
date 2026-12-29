@@ -54,6 +54,8 @@ data class SharedCardPayload(
     val jobTitle: String = "",
     val company: String = "",
     val phones: List<String> = emptyList(),
+    val bankAccounts: List<String> = emptyList(),
+    val interbankAccounts: List<String> = emptyList(),
     val emails: List<String> = emptyList(),
     val websites: List<String> = emptyList(),
     val socials: List<String> = emptyList(),
@@ -89,6 +91,8 @@ data class SharedCollectionCard(
     val jobTitle: String = "",
     val company: String = "",
     val phones: List<String> = emptyList(),
+    val bankAccounts: List<String> = emptyList(),
+    val interbankAccounts: List<String> = emptyList(),
     val emails: List<String> = emptyList(),
     val websites: List<String> = emptyList(),
     val socials: List<String> = emptyList(),
@@ -194,6 +198,8 @@ class CardShareManager(
                 jobTitle = card.jobTitle,
                 company = card.company,
                 phones = card.phones,
+                bankAccounts = card.bankAccounts,
+                interbankAccounts = card.interbankAccounts,
                 emails = card.emails,
                 websites = card.websites,
                 socials = card.socials,
@@ -249,6 +255,8 @@ class CardShareManager(
                 jobTitle = card.jobTitle,
                 company = card.company,
                 phones = card.phones,
+                bankAccounts = card.bankAccounts,
+                interbankAccounts = card.interbankAccounts,
                 emails = card.emails,
                 websites = card.websites,
                 socials = card.socials,
@@ -318,6 +326,8 @@ class CardShareManager(
                 jobTitle = card.jobTitle,
                 company = card.company,
                 phones = card.phones,
+                bankAccounts = card.bankAccounts,
+                interbankAccounts = card.interbankAccounts,
                 emails = card.emails,
                 websites = card.websites,
                 socials = card.socials,
@@ -502,6 +512,8 @@ class CardShareManager(
                 jobTitle = payload.jobTitle.trim(),
                 company = payload.company.trim(),
                 phonesJson = BusinessCardEntity.encodeStringList(payload.phones),
+                bankAccountsJson = BusinessCardEntity.encodeStringList(payload.bankAccounts),
+                interbankAccountsJson = BusinessCardEntity.encodeStringList(payload.interbankAccounts),
                 emailsJson = BusinessCardEntity.encodeStringList(payload.emails),
                 websitesJson = BusinessCardEntity.encodeStringList(payload.websites),
                 socialsJson = BusinessCardEntity.encodeStringList(payload.socials),
@@ -556,6 +568,8 @@ class CardShareManager(
                 jobTitle = payload.jobTitle.trim().ifBlank { existingCard.jobTitle },
                 company = payload.company.trim().ifBlank { existingCard.company },
                 phonesJson = BusinessCardEntity.encodeStringList(resolvedPhones),
+                bankAccountsJson = BusinessCardEntity.encodeStringList(payload.bankAccounts.ifEmpty { existingCard.bankAccounts }),
+                interbankAccountsJson = BusinessCardEntity.encodeStringList(payload.interbankAccounts.ifEmpty { existingCard.interbankAccounts }),
                 emailsJson = BusinessCardEntity.encodeStringList(payload.emails.ifEmpty { existingCard.emails }),
                 websitesJson = BusinessCardEntity.encodeStringList(payload.websites.ifEmpty { existingCard.websites }),
                 socialsJson = BusinessCardEntity.encodeStringList(payload.socials.ifEmpty { existingCard.socials }),
@@ -674,6 +688,8 @@ class CardShareManager(
                         jobTitle = item.jobTitle.trim().ifBlank { matched.jobTitle },
                         company = item.company.trim().ifBlank { matched.company },
                         phonesJson = BusinessCardEntity.encodeStringList(mergedPhones),
+                        bankAccountsJson = BusinessCardEntity.encodeStringList(item.bankAccounts.ifEmpty { matched.bankAccounts }),
+                        interbankAccountsJson = BusinessCardEntity.encodeStringList(item.interbankAccounts.ifEmpty { matched.interbankAccounts }),
                         emailsJson = BusinessCardEntity.encodeStringList(item.emails.ifEmpty { matched.emails }),
                         websitesJson = BusinessCardEntity.encodeStringList(item.websites.ifEmpty { matched.websites }),
                         socialsJson = BusinessCardEntity.encodeStringList(item.socials.ifEmpty { matched.socials }),
@@ -718,6 +734,8 @@ class CardShareManager(
                         jobTitle = item.jobTitle.trim(),
                         company = item.company.trim(),
                         phonesJson = BusinessCardEntity.encodeStringList(item.phones),
+                        bankAccountsJson = BusinessCardEntity.encodeStringList(item.bankAccounts),
+                        interbankAccountsJson = BusinessCardEntity.encodeStringList(item.interbankAccounts),
                         emailsJson = BusinessCardEntity.encodeStringList(item.emails),
                         websitesJson = BusinessCardEntity.encodeStringList(item.websites),
                         socialsJson = BusinessCardEntity.encodeStringList(item.socials),
@@ -868,6 +886,12 @@ class CardShareManager(
 
         val noteSections = buildList {
             if (card.notes.isNotBlank()) add(card.notes.trim())
+            if (card.bankAccounts.isNotEmpty()) {
+                add("Cuentas bancarias:\n" + card.bankAccounts.joinToString("\n"))
+            }
+            if (card.interbankAccounts.isNotEmpty()) {
+                add("Cuentas interbancarias (CCI):\n" + card.interbankAccounts.joinToString("\n"))
+            }
             if (card.socials.isNotEmpty()) {
                 add("Redes sociales:\n" + card.socials.joinToString("\n"))
             }
