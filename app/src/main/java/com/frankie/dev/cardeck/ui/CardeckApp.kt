@@ -1129,9 +1129,13 @@ fun CardeckApp(viewModel: CardeckViewModel) {
                     showSettingsScreen = false
                     viewModel.importSharedCardCreatingGroup(single.uri, meta, focusAfterImport = true)
                 },
-                onImportCollection = { collection, updateMatching ->
+                onImportCollection = { collection, updateMatching, targetGroupOverrideId ->
                     showSettingsScreen = false
-                    viewModel.importSharedCollection(collection, updateMatchingCards = updateMatching)
+                    viewModel.importSharedCollection(
+                        pending = collection,
+                        updateMatchingCards = updateMatching,
+                        targetGroupOverrideId = targetGroupOverrideId
+                    )
                 },
                 onDismiss = { viewModel.dismissImportCard() }
             )

@@ -55,8 +55,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.frankie.dev.cardeck.ocr.CardQrProcessor
+import com.frankie.dev.cardeck.transfer.CardTransferKind
 import com.frankie.dev.cardeck.transfer.CardTransferState
 import com.frankie.dev.cardeck.ui.theme.CardeckColors
+
+private fun CardTransferKind.nounSingular(): String = when (this) {
+    CardTransferKind.CARD -> "tarjeta"
+    CardTransferKind.FOLDER -> "carpeta"
+    CardTransferKind.DECK -> "tarjetero"
+}
+
+private fun CardTransferKind.sentLabel(): String = when (this) {
+    CardTransferKind.CARD -> "Tarjeta enviada"
+    CardTransferKind.FOLDER -> "Carpeta enviada"
+    CardTransferKind.DECK -> "Tarjetero enviado"
+}
 
 @Composable
 fun CardTransferDialog(
@@ -90,11 +103,15 @@ fun CardTransferDialog(
         textContentColor = colors.textPrimary,
         title = {
             val titleText = when (state) {
-                is CardTransferState.Advertising -> "Enviar por cercanía"
-                is CardTransferState.Discovering -> "Buscando dispositivo..."
+                is CardTransferState.Advertising -> "Enviar ${state.kind.nounSingular()} por cercanía"
+                is CardTransferState.Discovering -> "Buscando ${state.kind.nounSingular()}..."
                 is CardTransferState.Connecting -> "Conectando..."
-                is CardTransferState.Transferring -> if (state.isSending) "Enviando tarjeta..." else "Recibiendo tarjeta..."
-                is CardTransferState.SentSuccess -> "Tarjeta enviada"
+                is CardTransferState.Transferring -> if (state.isSending) {
+                    "Enviando ${state.kind.nounSingular()}..."
+                } else {
+                    "Recibiendo ${state.kind.nounSingular()}..."
+                }
+                is CardTransferState.SentSuccess -> state.kind.sentLabel()
                 is CardTransferState.MissingPermissions -> "Permisos de cercanía"
                 is CardTransferState.RadiosDisabled -> "Activar conexión cercana"
                 is CardTransferState.Error -> "No se pudo transferir"
@@ -232,7 +249,7 @@ fun CardTransferDialog(
                             CardQrProcessor.generateQrBitmap(state.qrPayload, sizePx = 520)
                         }
                         Text(
-                            text = "Escanea este QR desde otro teléfono con Cardeck (no requiere Wi-Fi ni datos).",
+                            text = "Escanea este QR desde otro teléfono con Cardeck para recibir ${if (state.kind == CardTransferKind.DECK) "el tarjetero" else "la ${state.kind.nounSingular()}"} (sin internet).",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textMuted,
                             textAlign = TextAlign.Center
@@ -302,8 +319,13 @@ fun CardTransferDialog(
 
                     is CardTransferState.Discovering -> {
                         CircularProgressIndicator(color = colors.accent, modifier = Modifier.size(40.dp))
+                        val targetDesc = when (state.kind) {
+                            CardTransferKind.CARD -> "tarjeta cercana"
+                            CardTransferKind.FOLDER -> "carpeta cercana"
+                            CardTransferKind.DECK -> "tarjetero cercano"
+                        }
                         Text(
-                            text = "Buscando tarjeta cercana (sesión ${state.sessionToken})...\nMantén ambos teléfonos cerca.",
+                            text = "Buscando $targetDesc (sesión ${state.sessionToken})...\nMantén ambos teléfonos cerca.",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textMuted,
                             textAlign = TextAlign.Center
@@ -330,8 +352,13 @@ fun CardTransferDialog(
                                 .height(8.dp)
                                 .clip(RoundedCornerShape(4.dp))
                         )
+                        val detail = when (state.kind) {
+                            CardTransferKind.CARD -> "tarjeta completa (fotos y QRs)"
+                            CardTransferKind.FOLDER -> "carpeta completa con sus tarjetas y fotos"
+                            CardTransferKind.DECK -> "tarjetero completo con carpetas, tarjetas y fotos"
+                        }
                         Text(
-                            text = "${(state.progress * 100).toInt()}% · Transfiriendo tarjeta completa (fotos y QRs)",
+                            text = "${(state.progress * 100).toInt()}% · Transfiriendo $detail",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textMuted,
                             textAlign = TextAlign.Center

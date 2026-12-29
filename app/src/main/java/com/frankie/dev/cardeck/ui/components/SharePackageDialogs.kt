@@ -28,6 +28,8 @@ import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -166,7 +168,7 @@ fun PendingPackageImportDialog(
     onChooseImportSingleAsNew: () -> Unit,
     onImportSingleToExistingGroup: (PendingPackageImport.SingleCard, Long) -> Unit,
     onImportSingleCreatingGroup: (PendingPackageImport.SingleCard, SharedGroupMeta) -> Unit,
-    onImportCollection: (PendingPackageImport.Collection, Boolean) -> Unit,
+    onImportCollection: (PendingPackageImport.Collection, Boolean, Long?) -> Unit,
     onDismiss: () -> Unit
 ) {
     when (pending) {
@@ -182,11 +184,24 @@ fun PendingPackageImportDialog(
             )
         }
         is PendingPackageImport.Collection -> {
-            CollectionImportDialog(
-                pending = pending,
-                onImport = { updateExisting -> onImportCollection(pending, updateExisting) },
-                onDismiss = onDismiss
-            )
+            if (pending.payload.isFullDeck) {
+                DeckImportDialog(
+                    pending = pending,
+                    onImport = { updateExisting ->
+                        onImportCollection(pending, updateExisting, null)
+                    },
+                    onDismiss = onDismiss
+                )
+            } else {
+                FolderImportDialog(
+                    pending = pending,
+                    normalGroups = normalGroups,
+                    onImport = { updateExisting, targetGroupOverrideId ->
+                        onImportCollection(pending, updateExisting, targetGroupOverrideId)
+                    },
+                    onDismiss = onDismiss
+                )
+            }
         }
     }
 }
@@ -355,7 +370,7 @@ private fun SingleCardImportDialog(
             ) {
                 Text(
                     text = if (suggested != null) {
-                        "Carpeta sugerida preseleccionada. Puedes confirmar o elegir otra:"
+                        "Carpeta sugerida preseleccionada. Si eliges otra, no se creará la carpeta sugerida:"
                     } else {
                         "Elige en qué carpeta guardar la tarjeta recibida:"
                     },
@@ -363,131 +378,14 @@ private fun SingleCardImportDialog(
                     color = colors.textMuted
                 )
 
-                if (suggested != null && matchedExistingGroup == null) {
-                    val isSelected = selectedChoice is ImportFolderChoice.CreateSuggested
-                    val suggestedColor = GroupIconCatalog.parseColor(suggested.accentColorHex, colors.accent)
-                    Surface(
-                        onClick = { selectedChoice = ImportFolderChoice.CreateSuggested(suggested) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isSelected) colors.accentSoft else colors.surfaceElevated,
-                        border = BorderStroke(
-                            width = if (isSelected) 1.5.dp else 1.dp,
-                            color = if (isSelected) colors.accentOutline else colors.outlineGhost
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(suggestedColor.copy(alpha = 0.22f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = GroupIconCatalog.iconFor(suggested.iconKey),
-                                    contentDescription = null,
-                                    tint = suggestedColor,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Crear carpeta \"${suggested.name}\"",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.textPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AddCircleOutline,
-                                        contentDescription = null,
-                                        tint = colors.accentContent,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = "Carpeta sugerida por quien comparte",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.accentContent,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            Icon(
-                                imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                                contentDescription = null,
-                                tint = if (isSelected) colors.accentContent else colors.textMuted,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-
-                importOptions.forEach { group ->
-                    val isSelected = (selectedChoice as? ImportFolderChoice.ExistingGroup)?.groupId == group.id
-                    val isSuggestedMatch = matchedExistingGroup?.id == group.id
-                    val groupAccent = GroupIconCatalog.parseColor(group.accentColorHex, colors.accent)
-                    Surface(
-                        onClick = { selectedChoice = ImportFolderChoice.ExistingGroup(group.id) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isSelected) colors.accentSoft else colors.surfaceElevated,
-                        border = BorderStroke(
-                            width = if (isSelected) 1.5.dp else 1.dp,
-                            color = if (isSelected) colors.accentOutline else colors.outlineGhost
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = GroupIconCatalog.iconFor(group.iconKey),
-                                contentDescription = null,
-                                tint = if (group.isUncategorized) colors.textMuted else groupAccent,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = group.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.textPrimary,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (isSuggestedMatch) {
-                                    Text(
-                                        text = "Carpeta sugerida",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.accentContent
-                                    )
-                                }
-                            }
-                            Icon(
-                                imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                                contentDescription = null,
-                                tint = if (isSelected) colors.accentContent else colors.textMuted,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
+                FolderPickerList(
+                    suggested = suggested,
+                    matchedExistingGroup = matchedExistingGroup,
+                    importOptions = importOptions,
+                    selectedChoice = selectedChoice,
+                    suggestedSubtitle = "Se creará con su nombre, ícono y color",
+                    onSelectChoice = { selectedChoice = it }
+                )
             }
         },
         confirmButton = {
@@ -527,17 +425,33 @@ private fun SingleCardImportDialog(
 }
 
 @Composable
-private fun CollectionImportDialog(
+private fun FolderImportDialog(
     pending: PendingPackageImport.Collection,
-    onImport: (updateExisting: Boolean) -> Unit,
+    normalGroups: List<CardGroupEntity>,
+    onImport: (updateExisting: Boolean, targetGroupOverrideId: Long?) -> Unit,
     onDismiss: () -> Unit
 ) {
     val colors = CardeckColors.current
     val payload = pending.payload
-    val titleText = if (payload.isFullDeck) {
-        "Importar tarjetero completo"
-    } else {
-        "Importar carpeta \"${payload.title.ifBlank { "Compartida" }}\""
+    val suggested = payload.groups.firstOrNull()?.takeIf { it.name.isNotBlank() }
+        ?: payload.title.takeIf { it.isNotBlank() }?.let { SharedGroupMeta(name = it) }
+    val matchedExistingGroup = remember(suggested, normalGroups) {
+        suggested?.let { meta ->
+            normalGroups.firstOrNull { it.name.equals(meta.name.trim(), ignoreCase = true) }
+        }
+    }
+    val defaultChoice = remember(pending.uri, suggested, matchedExistingGroup, normalGroups) {
+        when {
+            matchedExistingGroup != null -> ImportFolderChoice.ExistingGroup(matchedExistingGroup.id)
+            suggested != null -> ImportFolderChoice.CreateSuggested(suggested)
+            normalGroups.isNotEmpty() -> ImportFolderChoice.ExistingGroup(normalGroups.first().id)
+            else -> ImportFolderChoice.ExistingGroup(CardGroupEntity.UNCATEGORIZED_ID)
+        }
+    }
+    var selectedChoice by remember(pending.uri, defaultChoice) { mutableStateOf(defaultChoice) }
+    var updateMatching by remember(pending.uri) { mutableStateOf(true) }
+    val importOptions = remember(normalGroups) {
+        listOf(CardGroupEntity.uncategorized()) + normalGroups
     }
 
     AlertDialog(
@@ -554,8 +468,276 @@ private fun CollectionImportDialog(
             )
         },
         title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Importar carpeta \"${suggested?.name ?: "Compartida"}\"",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "${payload.cards.size} tarjeta(s) incluidas",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textMuted
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Carpeta original preseleccionada. Si eliges otra carpeta, no se creará la original y todas las tarjetas pasarán a la carpeta seleccionada:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted
+                )
+
+                FolderPickerList(
+                    suggested = suggested,
+                    matchedExistingGroup = matchedExistingGroup,
+                    importOptions = importOptions,
+                    selectedChoice = selectedChoice,
+                    suggestedSubtitle = "Se creará con su nombre, ícono y color",
+                    onSelectChoice = { selectedChoice = it }
+                )
+
+                if (pending.matchingCardsCount > 0) {
+                    Surface(
+                        onClick = { updateMatching = !updateMatching },
+                        shape = RoundedCornerShape(12.dp),
+                        color = colors.surfaceElevated,
+                        border = BorderStroke(1.dp, colors.outlineGhost),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Checkbox(
+                                checked = updateMatching,
+                                onCheckedChange = { updateMatching = it },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = colors.accent,
+                                    checkmarkColor = colors.onAccent,
+                                    uncheckedColor = colors.textMuted
+                                )
+                            )
+                            Text(
+                                text = "Actualizar ${pending.matchingCardsCount} tarjeta(s) ya existente(s) por ID",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text("Cancelar", color = colors.textMuted)
+                }
+                Button(
+                    onClick = {
+                        when (val choice = selectedChoice) {
+                            is ImportFolderChoice.CreateSuggested -> onImport(updateMatching, null)
+                            is ImportFolderChoice.ExistingGroup -> onImport(updateMatching, choice.groupId)
+                        }
+                    },
+                    colors = CardeckColors.filledButtonColors(),
+                    border = CardeckColors.filledButtonBorder(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier.heightIn(min = 42.dp)
+                ) {
+                    Text(
+                        text = if (selectedChoice is ImportFolderChoice.CreateSuggested) {
+                            "Crear e importar"
+                        } else {
+                            "Importar"
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    )
+}
+
+@Composable
+private fun FolderPickerList(
+    suggested: SharedGroupMeta?,
+    matchedExistingGroup: CardGroupEntity?,
+    importOptions: List<CardGroupEntity>,
+    selectedChoice: ImportFolderChoice,
+    suggestedSubtitle: String,
+    onSelectChoice: (ImportFolderChoice) -> Unit
+) {
+    val colors = CardeckColors.current
+
+    if (suggested != null && matchedExistingGroup == null) {
+        val isSelected = selectedChoice is ImportFolderChoice.CreateSuggested
+        val suggestedColor = GroupIconCatalog.parseColor(suggested.accentColorHex, colors.accent)
+        Surface(
+            onClick = { onSelectChoice(ImportFolderChoice.CreateSuggested(suggested)) },
+            shape = RoundedCornerShape(12.dp),
+            color = if (isSelected) colors.accentSoft else colors.surfaceElevated,
+            border = BorderStroke(
+                width = if (isSelected) 1.5.dp else 1.dp,
+                color = if (isSelected) colors.accentOutline else colors.outlineGhost
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(suggestedColor.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = GroupIconCatalog.iconFor(suggested.iconKey),
+                        contentDescription = null,
+                        tint = suggestedColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Crear carpeta \"${suggested.name}\"",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AddCircleOutline,
+                            contentDescription = null,
+                            tint = colors.accentContent,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = suggestedSubtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.accentContent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                    contentDescription = null,
+                    tint = if (isSelected) colors.accentContent else colors.textMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+
+    importOptions.forEach { group ->
+        val isSelected = (selectedChoice as? ImportFolderChoice.ExistingGroup)?.groupId == group.id
+        val isSuggestedMatch = matchedExistingGroup?.id == group.id
+        val groupAccent = GroupIconCatalog.parseColor(group.accentColorHex, colors.accent)
+        Surface(
+            onClick = { onSelectChoice(ImportFolderChoice.ExistingGroup(group.id)) },
+            shape = RoundedCornerShape(12.dp),
+            color = if (isSelected) colors.accentSoft else colors.surfaceElevated,
+            border = BorderStroke(
+                width = if (isSelected) 1.5.dp else 1.dp,
+                color = if (isSelected) colors.accentOutline else colors.outlineGhost
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = GroupIconCatalog.iconFor(group.iconKey),
+                    contentDescription = null,
+                    tint = if (group.isUncategorized) colors.textMuted else groupAccent,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = group.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textPrimary,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (isSuggestedMatch) {
+                        Text(
+                            text = "Carpeta sugerida",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.accentContent
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                    contentDescription = null,
+                    tint = if (isSelected) colors.accentContent else colors.textMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeckImportDialog(
+    pending: PendingPackageImport.Collection,
+    onImport: (updateExisting: Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = CardeckColors.current
+    val payload = pending.payload
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surfaceCard,
+        titleContentColor = colors.textPrimary,
+        textContentColor = colors.textPrimary,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.FolderCopy,
+                contentDescription = null,
+                tint = colors.accentContent,
+                modifier = Modifier.size(28.dp)
+            )
+        },
+        title = {
             Text(
-                text = titleText,
+                text = "Importar tarjetero completo",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -566,7 +748,7 @@ private fun CollectionImportDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Contiene ${payload.cards.size} tarjeta(s) y ${payload.groups.size} carpeta(s). Las carpetas que no existan se crearán automáticamente con su ícono y color.",
+                    text = "Se importarán ${payload.cards.size} tarjeta(s) y ${payload.groups.size} carpeta(s) con su nombre, ícono y color originales.",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textMuted
                 )
@@ -654,7 +836,7 @@ private fun CollectionImportDialog(
                             .fillMaxWidth()
                             .heightIn(min = 44.dp)
                     ) {
-                        Text(if (payload.isFullDeck) "Importar tarjetero" else "Importar carpeta")
+                        Text("Importar tarjetero")
                     }
                 }
             }

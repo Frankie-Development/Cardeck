@@ -49,6 +49,7 @@ class NearbyCardTransferManager(
     private var isSenderMode = false
     private var activeCardFile: File? = null
     private var activeCardTitle: String = ""
+    private var activeKind: CardTransferKind = CardTransferKind.CARD
     private var expectedEndpointName: String? = null
     private var connectedEndpointId: String? = null
     private var outgoingPayloadId: Long? = null
@@ -61,7 +62,11 @@ class NearbyCardTransferManager(
         override fun onPayloadReceived(endpointId: String, payload: Payload) {
             if (!isSenderMode && payload.type == Payload.Type.FILE) {
                 incomingFilePayloads[payload.id] = payload
-                _state.value = CardTransferState.Transferring(progress = 0.05f, isSending = false)
+                _state.value = CardTransferState.Transferring(
+                    progress = 0.05f,
+                    isSending = false,
+                    kind = activeKind
+                )
             }
         }
 
@@ -76,13 +81,15 @@ class NearbyCardTransferManager(
                 PayloadTransferUpdate.Status.IN_PROGRESS -> {
                     _state.value = CardTransferState.Transferring(
                         progress = fraction,
-                        isSending = isSenderMode
+                        isSending = isSenderMode,
+                        kind = activeKind
                     )
                 }
                 PayloadTransferUpdate.Status.SUCCESS -> {
                     if (isSenderMode && update.payloadId == outgoingPayloadId) {
                         val title = activeCardTitle
-                        _state.value = CardTransferState.SentSuccess(title)
+                        val kind = activeKind
+                        _state.value = CardTransferState.SentSuccess(title, kind)
                         scope.launch {
                             // Dar un margen breve para que el receptor cierre el flujo del archivo
                             delay(900L)
@@ -91,14 +98,15 @@ class NearbyCardTransferManager(
                     } else if (!isSenderMode) {
                         val receivedPayload = incomingFilePayloads.remove(update.payloadId)
                         if (receivedPayload != null) {
+                            val kind = activeKind
                             scope.launch {
                                 val savedUri = persistReceivedPayload(receivedPayload)
                                 stopNearbyOnly()
                                 if (savedUri != null) {
-                                    _state.value = CardTransferState.ReceivedSuccess(savedUri)
+                                    _state.value = CardTransferState.ReceivedSuccess(savedUri, kind)
                                 } else {
                                     _state.value = CardTransferState.Error(
-                                        message = "Se recibió la tarjeta pero no se pudo leer el archivo .cardeck.",
+                                        message = "Se recibió el paquete pero no se pudo leer el archivo .cardeck.",
                                         canFallbackToFile = false
                                     )
                                 }
@@ -122,7 +130,8 @@ class NearbyCardTransferManager(
     private val connectionLifecycleCallback = object : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(endpointId: String, info: ConnectionInfo) {
             _state.value = CardTransferState.Connecting(
-                peerLabel = if (isSenderMode) "Dispositivo receptor" else "Dispositivo emisor"
+                peerLabel = if (isSenderMode) "Dispositivo receptor" else "Dispositivo emisor",
+                kind = activeKind
             )
             connectionsClient.acceptConnection(endpointId, payloadCallback)
                 .addOnFailureListener { e ->
@@ -152,12 +161,16 @@ class NearbyCardTransferManager(
                         try {
                             val payload = Payload.fromFile(file)
                             outgoingPayloadId = payload.id
-                            _state.value = CardTransferState.Transferring(progress = 0.05f, isSending = true)
+                            _state.value = CardTransferState.Transferring(
+                                progress = 0.05f,
+                                isSending = true,
+                                kind = activeKind
+                            )
                             connectionsClient.sendPayload(endpointId, payload)
                                 .addOnFailureListener { e ->
                                     stopNearbyOnly()
                                     _state.value = CardTransferState.Error(
-                                        message = "Error al enviar la tarjeta: ${e.localizedMessage ?: "intenta de nuevo"}",
+                                        message = "Error al enviar el paquete: ${e.localizedMessage ?: "intenta de nuevo"}",
                                         canFallbackToFile = true
                                     )
                                 }
@@ -170,7 +183,11 @@ class NearbyCardTransferManager(
                         }
                     } else {
                         connectionsClient.stopDiscovery()
-                        _state.value = CardTransferState.Transferring(progress = 0.02f, isSending = false)
+                        _state.value = CardTransferState.Transferring(
+                            progress = 0.02f,
+                            isSending = false,
+                            kind = activeKind
+                        )
                     }
                 }
                 ConnectionsStatusCodes.STATUS_CONNECTION_REJECTED -> {
@@ -210,7 +227,7 @@ class NearbyCardTransferManager(
             if (!info.endpointName.equals(expected, ignoreCase = true)) return
 
             connectionsClient.stopDiscovery()
-            _state.value = CardTransferState.Connecting("Dispositivo emisor")
+            _state.value = CardTransferState.Connecting("Dispositivo emisor", activeKind)
             connectionsClient.requestConnection(
                 "CARDECK_RX",
                 endpointId,
@@ -227,11 +244,16 @@ class NearbyCardTransferManager(
         override fun onEndpointLost(endpointId: String) = Unit
     }
 
-    fun startSending(cardFile: File, cardTitle: String) {
+    fun startSending(
+        cardFile: File,
+        cardTitle: String,
+        kind: CardTransferKind = CardTransferKind.CARD
+    ) {
         stopNearbyOnly()
         isSenderMode = true
         activeCardFile = cardFile
         activeCardTitle = cardTitle
+        activeKind = kind
         expectedEndpointName = null
 
         val missing = NearbyPermissionsHelper.missingPermissions(context)
@@ -252,9 +274,9 @@ class NearbyCardTransferManager(
 
         val token = CardTransferProtocol.generateSessionToken()
         val endpointName = "$ENDPOINT_PREFIX$token"
-        val qrPayload = CardTransferProtocol.buildNearbyUri(token)
+        val qrPayload = CardTransferProtocol.buildNearbyUri(token, kind)
 
-        _state.value = CardTransferState.Preparing
+        _state.value = CardTransferState.Preparing(kind)
         val options = AdvertisingOptions.Builder()
             .setStrategy(Strategy.P2P_POINT_TO_POINT)
             .build()
@@ -268,7 +290,8 @@ class NearbyCardTransferManager(
             _state.value = CardTransferState.Advertising(
                 sessionToken = token,
                 qrPayload = qrPayload,
-                cardTitle = cardTitle
+                cardTitle = cardTitle,
+                kind = kind
             )
         }.addOnFailureListener { e ->
             _state.value = CardTransferState.Error(
@@ -278,11 +301,15 @@ class NearbyCardTransferManager(
         }
     }
 
-    fun startReceiving(sessionToken: String) {
+    fun startReceiving(
+        sessionToken: String,
+        kind: CardTransferKind = CardTransferKind.CARD
+    ) {
         stopNearbyOnly()
         isSenderMode = false
         activeCardFile = null
         activeCardTitle = ""
+        activeKind = kind
 
         val cleanToken = sessionToken.trim().uppercase()
         expectedEndpointName = "$ENDPOINT_PREFIX$cleanToken"
@@ -303,7 +330,7 @@ class NearbyCardTransferManager(
             return
         }
 
-        _state.value = CardTransferState.Preparing
+        _state.value = CardTransferState.Preparing(kind)
         val options = DiscoveryOptions.Builder()
             .setStrategy(Strategy.P2P_POINT_TO_POINT)
             .build()
@@ -313,7 +340,7 @@ class NearbyCardTransferManager(
             endpointDiscoveryCallback,
             options
         ).addOnSuccessListener {
-            _state.value = CardTransferState.Discovering(sessionToken = cleanToken)
+            _state.value = CardTransferState.Discovering(sessionToken = cleanToken, kind = kind)
         }.addOnFailureListener { e ->
             _state.value = CardTransferState.Error(
                 message = mapNearbyError(e, isSending = false),
