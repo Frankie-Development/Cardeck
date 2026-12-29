@@ -34,9 +34,12 @@ import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,6 +67,8 @@ import com.hectorzaga.tarjeterodigital.ui.model.AppThemeMode
 import com.hectorzaga.tarjeterodigital.ui.model.AppearanceSettings
 import com.hectorzaga.tarjeterodigital.ui.theme.AccentContrastUtils
 import com.hectorzaga.tarjeterodigital.ui.theme.TarjeteroColors
+import com.hectorzaga.tarjeterodigital.update.AppUpdateStatus
+import com.hectorzaga.tarjeterodigital.update.AppUpdateUiState
 
 private val PresetAccentColors = listOf(
     Color(0xFF14B8A6) to "#14B8A6", // Teal
@@ -78,6 +83,7 @@ private val PresetAccentColors = listOf(
 @Composable
 fun SettingsScreen(
     appearance: AppearanceSettings,
+    updateState: AppUpdateUiState,
     cardsCount: Int,
     groupsCount: Int,
     onBackClick: () -> Unit,
@@ -88,6 +94,8 @@ fun SettingsScreen(
     onAdaptiveContrastChange: (Boolean) -> Unit,
     onExportBackupClick: () -> Unit,
     onImportBackupClick: () -> Unit,
+    onCheckUpdatesClick: () -> Unit,
+    onOpenUpdateModalClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = TarjeteroColors.current
@@ -405,7 +413,98 @@ fun SettingsScreen(
             }
         }
 
-        // 5. Versión
+        // 5. Actualizaciones vía GitHub
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionTitle("ACTUALIZACIONES (GITHUB)")
+
+            Surface(
+                color = colors.surfaceCard,
+                contentColor = colors.textPrimary,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (updateState.hasUpdateAvailable) colors.accentOutline else colors.outlineGhost
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column {
+                    val status = updateState.status
+                    val statusDescription = when (status) {
+                        is AppUpdateStatus.Idle -> "Versión instalada: v${BuildConfig.BASE_VERSION_NAME}"
+                        is AppUpdateStatus.Checking -> "Buscando nuevas versiones en GitHub..."
+                        is AppUpdateStatus.UpToDate -> "Estás al día (v${status.checkedVersion})"
+                        is AppUpdateStatus.UpdateAvailable -> "Nueva versión v${status.release.version} disponible"
+                        is AppUpdateStatus.Downloading -> "Descargando v${status.release.version} (${(status.progress * 100).toInt()}%)..."
+                        is AppUpdateStatus.ReadyToInstall -> "v${status.release.version} lista para instalar"
+                        is AppUpdateStatus.NoReleasesYet -> "Aún no hay releases publicados en GitHub"
+                        is AppUpdateStatus.Error -> "Error al comprobar: ${status.message}"
+                    }
+
+                    if (updateState.hasUpdateAvailable && updateState.availableRelease != null) {
+                        ActionSettingsRow(
+                            icon = Icons.Rounded.SystemUpdate,
+                            title = "Actualizar a v${updateState.availableRelease!!.version}",
+                            description = statusDescription,
+                            onClick = onOpenUpdateModalClick
+                        )
+                        HorizontalDivider(color = colors.outlineGhost)
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = status !is AppUpdateStatus.Checking && status !is AppUpdateStatus.Downloading) {
+                                onCheckUpdatesClick()
+                            }
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(colors.accentSoft),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (status is AppUpdateStatus.Checking) {
+                                CircularProgressIndicator(
+                                    color = colors.accentContent,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    tint = colors.accentContent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Buscar actualización",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = statusDescription,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (updateState.hasUpdateAvailable) colors.accentContent else colors.textMuted,
+                                lineHeight = 16.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. Versión
         Text(
             text = "Tarjetero Digital v${BuildConfig.BASE_VERSION_NAME}",
             style = MaterialTheme.typography.labelSmall,

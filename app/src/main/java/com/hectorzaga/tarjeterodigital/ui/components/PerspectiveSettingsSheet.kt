@@ -15,6 +15,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.ViewCarousel
+import androidx.compose.material.icons.rounded.ViewDay
 import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -32,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.hectorzaga.tarjeterodigital.ui.model.CardViewMode
 import com.hectorzaga.tarjeterodigital.ui.model.Cascade3DSettings
 import com.hectorzaga.tarjeterodigital.ui.theme.TarjeteroColors
 import kotlin.math.roundToInt
@@ -78,7 +81,7 @@ fun PerspectiveSettingsSheet(
                     )
                     Column {
                         Text(
-                            text = "Perspectiva 3D",
+                            text = "Vista y Perspectiva 3D",
                             style = MaterialTheme.typography.titleMedium,
                             color = colors.textPrimary,
                             fontWeight = FontWeight.Bold
@@ -104,41 +107,81 @@ fun PerspectiveSettingsSheet(
             val chipColors = FilterChipDefaults.filterChipColors(
                 labelColor = colors.textPrimary,
                 selectedContainerColor = colors.accentSoft,
-                selectedLabelColor = colors.accentContent
+                selectedLabelColor = colors.accentContent,
+                selectedLeadingIconColor = colors.accentContent
             )
+
+            // Selector de modo de vista: Cascada 3D vs Carrusel horizontal 3D
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FilterChip(
+                    selected = settings.viewMode == CardViewMode.CASCADE,
+                    onClick = { onSettingsChange(settings.copy(viewMode = CardViewMode.CASCADE)) },
+                    label = { Text("Cascada 3D") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.ViewDay,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    },
+                    colors = chipColors,
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = settings.viewMode == CardViewMode.CAROUSEL,
+                    onClick = { onSettingsChange(settings.copy(viewMode = CardViewMode.CAROUSEL)) },
+                    label = { Text("Carrusel horizontal") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.ViewCarousel,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    },
+                    colors = chipColors,
+                    modifier = Modifier.weight(1f)
+                )
+            }
 
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(vertical = 2.dp)
             ) {
                 item {
+                    val preset = Cascade3DSettings.PRESET_FLAT.copy(viewMode = settings.viewMode)
                     FilterChip(
-                        selected = settings == Cascade3DSettings.PRESET_FLAT,
-                        onClick = { onSettingsChange(Cascade3DSettings.PRESET_FLAT) },
+                        selected = settings == preset,
+                        onClick = { onSettingsChange(preset) },
                         label = { Text("Wallet Plano") },
                         colors = chipColors
                     )
                 }
                 item {
+                    val preset = Cascade3DSettings.PRESET_SOFT_3D.copy(viewMode = settings.viewMode)
                     FilterChip(
-                        selected = settings == Cascade3DSettings.PRESET_SOFT_3D,
-                        onClick = { onSettingsChange(Cascade3DSettings.PRESET_SOFT_3D) },
+                        selected = settings == preset,
+                        onClick = { onSettingsChange(preset) },
                         label = { Text("3D Suave") },
                         colors = chipColors
                     )
                 }
                 item {
+                    val preset = Cascade3DSettings.PRESET_DEEP_3D.copy(viewMode = settings.viewMode)
                     FilterChip(
-                        selected = settings == Cascade3DSettings.PRESET_DEEP_3D,
-                        onClick = { onSettingsChange(Cascade3DSettings.PRESET_DEEP_3D) },
+                        selected = settings == preset,
+                        onClick = { onSettingsChange(preset) },
                         label = { Text("3D Profundo") },
                         colors = chipColors
                     )
                 }
                 item {
+                    val preset = Cascade3DSettings.PRESET_DRAMATIC_3D.copy(viewMode = settings.viewMode)
                     FilterChip(
-                        selected = settings == Cascade3DSettings.PRESET_DRAMATIC_3D,
-                        onClick = { onSettingsChange(Cascade3DSettings.PRESET_DRAMATIC_3D) },
+                        selected = settings == preset,
+                        onClick = { onSettingsChange(preset) },
                         label = { Text("3D Extremo") },
                         colors = chipColors
                     )
@@ -162,7 +205,7 @@ fun PerspectiveSettingsSheet(
             )
 
             PerspectiveSliderRow(
-                label = "Separación de cascada",
+                label = if (settings.viewMode == CardViewMode.CAROUSEL) "Separación horizontal" else "Separación de cascada",
                 valueText = "${settings.cardSpacingDp.roundToInt()} dp",
                 value = settings.cardSpacingDp,
                 valueRange = 34f..92f,

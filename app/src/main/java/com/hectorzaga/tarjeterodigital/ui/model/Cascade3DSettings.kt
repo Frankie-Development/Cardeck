@@ -2,13 +2,19 @@ package com.hectorzaga.tarjeterodigital.ui.model
 
 import android.content.Context
 
+enum class CardViewMode {
+    CASCADE,
+    CAROUSEL
+}
+
 /**
- * Parámetros ajustables de la perspectiva 3D de la cascada de tarjetas.
+ * Parámetros ajustables de la vista y perspectiva 3D de las tarjetas.
  */
 data class Cascade3DSettings(
+    val viewMode: CardViewMode = CardViewMode.CASCADE,
     val baseTiltDeg: Float = 6f,        // Inclinación 3D base (0°..24°)
     val depthTiltStepDeg: Float = 3.5f, // Inclinación adicional por cada tarjeta hacia atrás (0°..8°)
-    val cardSpacingDp: Float = 58f,     // Separación vertical visible entre tarjetas (34dp..92dp)
+    val cardSpacingDp: Float = 58f,     // Separación visible entre tarjetas (34dp..92dp)
     val depthScaleStep: Float = 0.03f,  // Reducción de escala por profundidad (0.00..0.06)
     val cameraDistance: Float = 14f     // Distancia de cámara 3D (menor = perspectiva más pronunciada, 6..24)
 ) {
@@ -51,7 +57,10 @@ class Cascade3DPreferences(context: Context) {
     private val prefs = context.getSharedPreferences("tarjetero_3d_prefs", Context.MODE_PRIVATE)
 
     fun load(): Cascade3DSettings {
+        val modeName = prefs.getString("view_mode", CardViewMode.CASCADE.name) ?: CardViewMode.CASCADE.name
+        val viewMode = runCatching { CardViewMode.valueOf(modeName) }.getOrDefault(CardViewMode.CASCADE)
         return Cascade3DSettings(
+            viewMode = viewMode,
             baseTiltDeg = prefs.getFloat("base_tilt", 6f),
             depthTiltStepDeg = prefs.getFloat("depth_tilt_step", 3.5f),
             cardSpacingDp = prefs.getFloat("card_spacing_dp", 58f),
@@ -62,6 +71,7 @@ class Cascade3DPreferences(context: Context) {
 
     fun save(settings: Cascade3DSettings) {
         prefs.edit()
+            .putString("view_mode", settings.viewMode.name)
             .putFloat("base_tilt", settings.baseTiltDeg)
             .putFloat("depth_tilt_step", settings.depthTiltStepDeg)
             .putFloat("card_spacing_dp", settings.cardSpacingDp)

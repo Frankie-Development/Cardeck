@@ -7,6 +7,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.EncodeHintType
+import com.google.zxing.LuminanceSource
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
@@ -19,12 +20,13 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Detecta códigos QR en imágenes de tarjetas (incluyendo QR pequeños en esquinas)
- * y regenera bitmaps QR limpios usando ZXing Core (100% JVM, sin dependencias nativas).
+ * Detecta códigos QR en imágenes de tarjetas (incluyendo QR pequeños, en esquinas,
+ * de bajo contraste o invertidos sobre fondos oscuros) y reconstruye bitmaps QR nítidos
+ * usando ZXing Core (100% JVM, sin dependencias nativas).
  */
 object CardQrProcessor {
 
-    private const val MAX_DECODE_DIMENSION = 1400
+    private const val MAX_DECODE_DIMENSION = 1600
 
     private val decodeHints: Map<DecodeHintType, Any> = mapOf(
         DecodeHintType.TRY_HARDER to true,
@@ -40,22 +42,36 @@ object CardQrProcessor {
         val bitmap = decodeScaledBitmap(path) ?: return emptyList()
         val found = LinkedHashSet<String>()
         try {
-            // 1. Escaneo completo (soporta múltiples QR simultáneos en una misma cara)
-            scanRegion(bitmap, 0, 0, bitmap.width, bitmap.height, found)
-
-            // 2. Escaneo por cuadrantes solapados para QR pequeños en esquinas (p. ej. LinkedIn / WhatsApp)
             val w = bitmap.width
             val h = bitmap.height
+
+            // 1. Escaneo completo (normal + invertido para fondos oscuros)
+            scanRegion(bitmap, 0, 0, w, h, upscaleSmall = false, out = found)
+
+            // 2. Cuadrantes solapados 2x2 (esquinas y laterales típicos en tarjetas de presentación)
             if (w >= 240 && h >= 180) {
                 val halfW = (w * 0.56f).roundToInt().coerceAtMost(w)
                 val halfH = (h * 0.62f).roundToInt().coerceAtMost(h)
                 val rightX = (w - halfW).coerceAtLeast(0)
                 val bottomY = (h - halfH).coerceAtLeast(0)
 
-                scanRegion(bitmap, 0, 0, halfW, halfH, found)
-                scanRegion(bitmap, rightX, 0, w - rightX, halfH, found)
-                scanRegion(bitmap, 0, bottomY, halfW, h - bottomY, found)
-                scanRegion(bitmap, rightX, bottomY, w - rightX, h - bottomY, found)
+                scanRegion(bitmap, 0, 0, halfW, halfH, upscaleSmall = true, out = found)
+                scanRegion(bitmap, rightX, 0, w - rightX, halfH, upscaleSmall = true, out = found)
+                scanRegion(bitmap, 0, bottomY, halfW, h - bottomY, upscaleSmall = true, out = found)
+                scanRegion(bitmap, rightX, bottomY, w - rightX, h - bottomY, upscaleSmall = true, out = found)
+            }
+
+            // 3. Rejilla fina 3x2 con upscale 2x para QRs muy pequeños (ej. 1.2cm en esquinas)
+            if (w >= 360 && h >= 220) {
+                val cellW = (w * 0.42f).roundToInt().coerceAtMost(w)
+                val cellH = (h * 0.55f).roundToInt().coerceAtMost(h)
+                val xs = listOf(0, ((w - cellW) / 2).coerceAtLeast(0), (w - cellW).coerceAtLeast(0)).distinct()
+                val ys = listOf(0, (h - cellH).coerceAtLeast(0)).distinct()
+                for (yy in ys) {
+                    for (xx in xs) {
+                        scanRegion(bitmap, xx, yy, w - xx.coerceAtMost(w - cellW) - (w - xx - cellW).coerceAtLeast(0), cellH, upscaleSmall = true, out = found)
+                    }
+                }
             }
         } finally {
             bitmap.recycle()
@@ -63,7 +79,7 @@ object CardQrProcessor {
         return found.toList()
     }
 
-    fun generateQrBitmap(content: String, sizePx: Int = 256): Bitmap? {
+    fun generateQrBitmap(content: String, sizePx: Int = 320): Bitmap? {
         val trimmed = content.trim()
         if (trimmed.isEmpty()) return null
         return runCatching {
@@ -147,17 +163,47 @@ object CardQrProcessor {
         y: Int,
         width: Int,
         height: Int,
+        upscaleSmall: Boolean,
         out: MutableSet<String>
     ) {
-        if (width <= 16 || height <= 16) return
-        val pixels = IntArray(width * height)
-        bitmap.getPixels(pixels, 0, width, x, y, width, height)
-        val source = RGBLuminanceSource(width, height, pixels)
+        val safeW = width.coerceAtMost(bitmap.width - x)
+        val safeH = height.coerceAtMost(bitmap.height - y)
+        if (safeW <= 20 || safeH <= 20) return
 
+        val shouldUpscale = upscaleSmall && max(safeW, safeH) < 520
+        val workingBitmap: Bitmap? = if (shouldUpscale) {
+            val crop = Bitmap.createBitmap(bitmap, x, y, safeW, safeH)
+            val scaled = Bitmap.createScaledBitmap(crop, safeW * 2, safeH * 2, true)
+            if (scaled != crop) crop.recycle()
+            scaled
+        } else {
+            null
+        }
+
+        try {
+            val targetW = workingBitmap?.width ?: safeW
+            val targetH = workingBitmap?.height ?: safeH
+            val pixels = IntArray(targetW * targetH)
+            if (workingBitmap != null) {
+                workingBitmap.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
+            } else {
+                bitmap.getPixels(pixels, 0, targetW, x, y, targetW, targetH)
+            }
+
+            val source = RGBLuminanceSource(targetW, targetH, pixels)
+            tryDecodeLuminance(source, out)
+
+            // También probar invertido (para QRs claros impresos sobre tarjetas oscuras)
+            tryDecodeLuminance(source.invert(), out)
+        } finally {
+            workingBitmap?.recycle()
+        }
+    }
+
+    private fun tryDecodeLuminance(source: LuminanceSource, out: MutableSet<String>) {
         val multiReader = QRCodeMultiReader()
         val singleReader = QRCodeReader()
 
-        // Primero con HybridBinarizer
         val hybrid = BinaryBitmap(HybridBinarizer(source))
         val multiHybrid = runCatching { multiReader.decodeMultiple(hybrid, decodeHints) }.getOrNull()
         if (multiHybrid != null && multiHybrid.isNotEmpty()) {
@@ -167,7 +213,6 @@ object CardQrProcessor {
             return
         }
 
-        // Respaldo con GlobalHistogramBinarizer (mejor para alto contraste en tarjetas blancas)
         val global = BinaryBitmap(GlobalHistogramBinarizer(source))
         val multiGlobal = runCatching { multiReader.decodeMultiple(global, decodeHints) }.getOrNull()
         if (multiGlobal != null && multiGlobal.isNotEmpty()) {
@@ -177,7 +222,6 @@ object CardQrProcessor {
             return
         }
 
-        // Respaldo lector simple
         runCatching { singleReader.decode(hybrid, decodeHints) }.getOrNull()
             ?.text?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
             ?: runCatching { singleReader.decode(global, decodeHints) }.getOrNull()

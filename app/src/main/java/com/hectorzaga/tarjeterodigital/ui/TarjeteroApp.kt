@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
+import com.hectorzaga.tarjeterodigital.BuildConfig
 import com.hectorzaga.tarjeterodigital.data.BusinessCardEntity
 import com.hectorzaga.tarjeterodigital.data.CardGroupEntity
 import com.hectorzaga.tarjeterodigital.ui.components.AddCardSheet
@@ -83,10 +84,14 @@ import com.hectorzaga.tarjeterodigital.ui.components.GroupEditorDialog
 import com.hectorzaga.tarjeterodigital.ui.components.PerspectiveSettingsSheet
 import com.hectorzaga.tarjeterodigital.ui.components.ReorderGroupsDialog
 import com.hectorzaga.tarjeterodigital.ui.components.SettingsScreen
+import com.hectorzaga.tarjeterodigital.ui.components.UpdateAvailableDialog
+import com.hectorzaga.tarjeterodigital.ui.model.CardViewMode
 import com.hectorzaga.tarjeterodigital.ui.model.GroupIconCatalog
 import com.hectorzaga.tarjeterodigital.ui.theme.TarjeteroColors
 import com.hectorzaga.tarjeterodigital.ui.theme.TarjeteroTheme
 import com.hectorzaga.tarjeterodigital.ui.viewmodel.TarjeteroViewModel
+import com.hectorzaga.tarjeterodigital.update.AppUpdateManager
+import com.hectorzaga.tarjeterodigital.update.AppUpdateStatus
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -103,12 +108,14 @@ private enum class ScanTarget {
 @Composable
 fun TarjeteroApp(viewModel: TarjeteroViewModel) {
     val state by viewModel.uiState.collectAsState()
+    val updateState by AppUpdateManager.state.collectAsState()
     val context = LocalContext.current
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showSearchBar by remember { mutableStateOf(false) }
+    var isAllCardsMode by remember { mutableStateOf(false) }
     var showPerspectiveSheet by remember { mutableStateOf(false) }
     var showSettingsScreen by remember { mutableStateOf(false) }
     var showCreateGroupDialog by remember { mutableStateOf(false) }
@@ -134,6 +141,10 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
     val addCardTargetGroup: CardGroupEntity? = when {
         currentGroup != null && !currentGroup.isUncategorized -> currentGroup
         else -> state.normalGroups.firstOrNull() ?: currentGroup
+    }
+
+    LaunchedEffect(Unit) {
+        AppUpdateManager.checkForUpdatesOnStartup(context, BuildConfig.BASE_VERSION_NAME)
     }
 
     LaunchedEffect(state.snackbarMessage) {
@@ -345,8 +356,14 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                                     color = colors.textPrimary,
                                     fontWeight = FontWeight.Bold
                                 )
+                                val subtitleText = when {
+                                    isAllCardsMode -> "${state.allCards.size} tarjetas · Mostrando todas las carpetas"
+                                    state.cascadeSettings.viewMode == CardViewMode.CAROUSEL ->
+                                        "${state.allCards.size} tarjetas · Carrusel horizontal"
+                                    else -> "${state.allCards.size} tarjetas · Desliza para cambiar grupo"
+                                }
                                 Text(
-                                    text = "${state.allCards.size} tarjetas · Desliza para cambiar grupo",
+                                    text = subtitleText,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colors.textMuted
                                 )
@@ -438,7 +455,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 itemsIndexed(state.groups, key = { _, g -> g.id }) { index, group ->
-                                    val isSelected = !isGlobalSearch && index == pagerState.currentPage
+                                    val isSelected = !isGlobalSearch && !isAllCardsMode && index == pagerState.currentPage
                                     val accent = GroupIconCatalog.parseColor(group.accentColorHex, colors.accent)
                                     val count = state.cardsByGroup[group.id]?.size ?: 0
 
@@ -457,8 +474,15 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                                                     if (isGlobalSearch) {
                                                         viewModel.updateSearchQuery("")
                                                         showSearchBar = false
+                                                        isAllCardsMode = false
+                                                        scope.launch { pagerState.animateScrollToPage(index) }
+                                                    } else if (isSelected) {
+                                                        // Volver a tocar la carpeta activa la deselecciona para ver todas las tarjetas
+                                                        isAllCardsMode = true
+                                                    } else {
+                                                        isAllCardsMode = false
+                                                        scope.launch { pagerState.animateScrollToPage(index) }
                                                     }
-                                                    scope.launch { pagerState.animateScrollToPage(index) }
                                                 },
                                                 onLongClick = {
                                                     if (group.isUncategorized) {
@@ -587,9 +611,23 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                                     modifier = Modifier.weight(1f)
                                 )
                             }
+                        } else if (isAllCardsMode) {
+                            CardCascade3D(
+                                cards = state.allCards,
+                                groupName = "Todas las tarjetas",
+                                settings = state.cascadeSettings,
+                                onCardClick = { card -> viewModel.focusCard(card.id) },
+                                onAddCardClick = {
+                                    pendingFrontUri = null
+                                    pendingBackUri = null
+                                    showAddCardSheet = true
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
                         } else if (state.groups.isNotEmpty()) {
                             HorizontalPager(
                                 state = pagerState,
+                                userScrollEnabled = state.cascadeSettings.viewMode != CardViewMode.CAROUSEL,
                                 modifier = Modifier.weight(1f)
                             ) { pageIndex ->
                                 val group = state.groups.getOrNull(pageIndex) ?: return@HorizontalPager
@@ -621,6 +659,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     SettingsScreen(
                         appearance = state.appearance,
+                        updateState = updateState,
                         cardsCount = state.allCards.size,
                         groupsCount = state.groups.size,
                         onBackClick = { showSettingsScreen = false },
@@ -635,6 +674,27 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                         },
                         onImportBackupClick = {
                             importBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                        },
+                        onCheckUpdatesClick = {
+                            scope.launch {
+                                val res = AppUpdateManager.checkForUpdates(
+                                    context = context,
+                                    currentVersion = BuildConfig.BASE_VERSION_NAME,
+                                    openModalIfFound = true
+                                )
+                                when (res) {
+                                    is AppUpdateStatus.UpToDate ->
+                                        viewModel.showMessage("Ya tienes la última versión (v${res.checkedVersion})")
+                                    is AppUpdateStatus.NoReleasesYet ->
+                                        viewModel.showMessage("Aún no hay releases publicados en GitHub")
+                                    is AppUpdateStatus.Error ->
+                                        viewModel.showMessage("Error al buscar actualizaciones: ${res.message}")
+                                    else -> Unit
+                                }
+                            }
+                        },
+                        onOpenUpdateModalClick = {
+                            AppUpdateManager.openUpdateModal()
                         }
                     )
 
@@ -666,6 +726,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                             onSaveCard = { updated -> viewModel.updateCard(updated) },
                             onDeleteCard = { deletingCard = focusedCard },
                             onReRunOcr = { viewModel.reRunOcr(focusedCard.id) },
+                            onScanQr = { viewModel.scanQrCodesForCard(focusedCard.id) },
                             onRetakeFrontPhoto = {
                                 editingCardId = focusedCard.id
                                 launchDocumentScanner(pageLimit = 1, target = ScanTarget.EDIT_CARD_FRONT)
@@ -813,6 +874,26 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                     viewModel.deleteGroup(group)
                     editingGroup = null
                 }
+            )
+        }
+
+        if (updateState.showModal && updateState.hasUpdateAvailable) {
+            UpdateAvailableDialog(
+                updateState = updateState,
+                onStartUpdate = { release ->
+                    scope.launch { AppUpdateManager.downloadAndInstall(context, release) }
+                },
+                onInstallReadyApk = {
+                    val ready = updateState.status as? AppUpdateStatus.ReadyToInstall
+                    if (ready != null) {
+                        AppUpdateManager.launchApkInstaller(context, ready.apkFile)
+                    }
+                },
+                onOpenInstallPermission = {
+                    AppUpdateManager.clearInstallPermissionPrompt()
+                    AppUpdateManager.openInstallUnknownAppsSettings(context)
+                },
+                onRemindLater = { AppUpdateManager.dismissModalRemindLater() }
             )
         }
 

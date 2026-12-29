@@ -12,6 +12,7 @@ import com.hectorzaga.tarjeterodigital.data.TarjeteroBackupManager
 import com.hectorzaga.tarjeterodigital.data.TarjeteroDatabase
 import com.hectorzaga.tarjeterodigital.ocr.CardAutoCropper
 import com.hectorzaga.tarjeterodigital.ocr.CardOcrProcessor
+import com.hectorzaga.tarjeterodigital.ocr.CardQrProcessor
 import com.hectorzaga.tarjeterodigital.ui.model.AppThemeMode
 import com.hectorzaga.tarjeterodigital.ui.model.AppearancePreferences
 import com.hectorzaga.tarjeterodigital.ui.model.AppearanceSettings
@@ -527,6 +528,40 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 )
                 _snackbarMessage.value = "Texto OCR actualizado"
+            } finally {
+                _processingState.value = false to ""
+            }
+        }
+    }
+
+    fun scanQrCodesForCard(cardId: Long) {
+        viewModelScope.launch {
+            _processingState.value = true to "Buscando códigos QR en la tarjeta..."
+            try {
+                val card = dao.getCardById(cardId) ?: return@launch
+                val detected = withContext(Dispatchers.IO) {
+                    (CardQrProcessor.extractQrCodes(card.frontImagePath) +
+                        CardQrProcessor.extractQrCodes(card.backImagePath))
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .distinct()
+                }
+                if (detected.isEmpty()) {
+                    _snackbarMessage.value = "No se detectó ningún código QR en la tarjeta"
+                } else {
+                    val merged = (card.qrCodes + detected).distinct()
+                    dao.updateCard(
+                        card.copy(
+                            qrCodesJson = BusinessCardEntity.encodeStringList(merged),
+                            updatedAt = System.currentTimeMillis()
+                        )
+                    )
+                    _snackbarMessage.value = if (detected.size == 1) {
+                        "1 código QR detectado y reconstruido"
+                    } else {
+                        "${detected.size} códigos QR detectados y reconstruidos"
+                    }
+                }
             } finally {
                 _processingState.value = false to ""
             }

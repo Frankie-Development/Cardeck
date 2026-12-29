@@ -1,0 +1,5 @@
+#!/bin/sh
+# Tarjetero Digital está excluido del hook global E:/Github/git-hooks.
+# El versionado y los tags vX.Y.Z se generan automáticamente en GitHub Actions
+# cada vez que se hace merge o squash-merge a la rama main (.github/workflows/release.yml).
+exit 0

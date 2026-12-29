@@ -142,6 +142,7 @@ fun FocusedCardOverlay(
     onSaveCard: (BusinessCardEntity) -> Unit,
     onDeleteCard: () -> Unit,
     onReRunOcr: () -> Unit,
+    onScanQr: () -> Unit,
     onRetakeFrontPhoto: () -> Unit,
     onPickFrontGallery: () -> Unit,
     onRetakeBackPhoto: () -> Unit,
@@ -401,6 +402,7 @@ fun FocusedCardOverlay(
                 onToggleExpand = { isPanelExpanded = !isPanelExpanded },
                 onSetExpanded = { isPanelExpanded = it },
                 onReRunOcr = onReRunOcr,
+                onScanQr = onScanQr,
                 onCopyText = { label, value ->
                     copyToClipboard(context, label, value)
                     onCopyFeedback("$label copiado")
@@ -947,6 +949,7 @@ private fun ContactBottomPanel(
     onToggleExpand: () -> Unit,
     onSetExpanded: (Boolean) -> Unit,
     onReRunOcr: () -> Unit,
+    onScanQr: () -> Unit,
     onCopyText: (String, String) -> Unit,
     onSaveToAndroidContacts: () -> Unit,
     modifier: Modifier = Modifier
@@ -1109,6 +1112,13 @@ private fun ContactBottomPanel(
                         leadingIcon = { Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(16.dp)) }
                     )
                 }
+                item {
+                    AssistChip(
+                        onClick = onScanQr,
+                        label = { Text("Detectar QR") },
+                        leadingIcon = { Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    )
+                }
             }
 
             HorizontalDivider(color = colors.outlineGhost)
@@ -1194,9 +1204,13 @@ private fun ContactBottomPanel(
                         }
                     }
 
-                    // Fila horizontal de códigos QR regenerados y clickeables al final del panel
-                    if (card.qrCodes.isNotEmpty()) {
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = colors.outlineGhost)
+                    // Sección de códigos QR detectados y reconstruidos (con botón para detectar desde la imagen)
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = colors.outlineGhost)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1208,12 +1222,28 @@ private fun ContactBottomPanel(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = if (card.qrCodes.size > 1) "Códigos QR (${card.qrCodes.size})" else "Código QR",
+                                text = when (card.qrCodes.size) {
+                                    0 -> "Códigos QR"
+                                    1 -> "Código QR"
+                                    else -> "Códigos QR (${card.qrCodes.size})"
+                                },
                                 style = MaterialTheme.typography.labelLarge,
                                 color = colors.textPrimary,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
+                        TextButton(
+                            onClick = onScanQr,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = if (card.qrCodes.isEmpty()) "Detectar QR" else "Re-detectar",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.accentContent
+                            )
+                        }
+                    }
+                    if (card.qrCodes.isNotEmpty()) {
                         LazyRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1226,6 +1256,12 @@ private fun ContactBottomPanel(
                                 )
                             }
                         }
+                    } else {
+                        Text(
+                            text = "Toca \"Detectar QR\" para buscar códigos QR en la foto y reconstruirlos aquí.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textMuted
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
