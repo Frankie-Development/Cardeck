@@ -1,5 +1,6 @@
 package com.frankie.dev.cardeck.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,8 +13,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material.icons.rounded.ViewDay
@@ -25,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -32,12 +36,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.frankie.dev.cardeck.ui.model.CardViewMode
 import com.frankie.dev.cardeck.ui.model.Cascade3DSettings
 import com.frankie.dev.cardeck.ui.theme.CardeckColors
 import kotlin.math.roundToInt
+
+/**
+ * Devuelve el ícono distintivo para cada uno de los 3 modos de visualización de Cardeck.
+ */
+fun viewModeIcon(mode: CardViewMode): ImageVector = when (mode) {
+    CardViewMode.CASCADE -> Icons.Rounded.Layers
+    CardViewMode.VERTICAL_CAROUSEL -> Icons.Rounded.ViewDay
+    CardViewMode.CAROUSEL -> Icons.Rounded.ViewCarousel
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -104,47 +120,40 @@ fun PerspectiveSettingsSheet(
                 }
             }
 
+            // Selector de los 3 modos de vista con ícono distintivo por modo
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ViewModeOptionCard(
+                    label = "Cascada",
+                    icon = viewModeIcon(CardViewMode.CASCADE),
+                    selected = settings.viewMode == CardViewMode.CASCADE,
+                    onClick = { onSettingsChange(settings.copy(viewMode = CardViewMode.CASCADE)) },
+                    modifier = Modifier.weight(1f)
+                )
+                ViewModeOptionCard(
+                    label = "Vertical",
+                    icon = viewModeIcon(CardViewMode.VERTICAL_CAROUSEL),
+                    selected = settings.viewMode == CardViewMode.VERTICAL_CAROUSEL,
+                    onClick = { onSettingsChange(settings.copy(viewMode = CardViewMode.VERTICAL_CAROUSEL)) },
+                    modifier = Modifier.weight(1f)
+                )
+                ViewModeOptionCard(
+                    label = "Horizontal",
+                    icon = viewModeIcon(CardViewMode.CAROUSEL),
+                    selected = settings.viewMode == CardViewMode.CAROUSEL,
+                    onClick = { onSettingsChange(settings.copy(viewMode = CardViewMode.CAROUSEL)) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
             val chipColors = FilterChipDefaults.filterChipColors(
                 labelColor = colors.textPrimary,
                 selectedContainerColor = colors.accentSoft,
                 selectedLabelColor = colors.accentContent,
                 selectedLeadingIconColor = colors.accentContent
             )
-
-            // Selector de modo de vista: Cascada 3D vs Carrusel horizontal 3D
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                FilterChip(
-                    selected = settings.viewMode == CardViewMode.CASCADE,
-                    onClick = { onSettingsChange(settings.copy(viewMode = CardViewMode.CASCADE)) },
-                    label = { Text("Cascada 3D") },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.ViewDay,
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    },
-                    colors = chipColors,
-                    modifier = Modifier.weight(1f)
-                )
-                FilterChip(
-                    selected = settings.viewMode == CardViewMode.CAROUSEL,
-                    onClick = { onSettingsChange(settings.copy(viewMode = CardViewMode.CAROUSEL)) },
-                    label = { Text("Carrusel horizontal") },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.ViewCarousel,
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    },
-                    colors = chipColors,
-                    modifier = Modifier.weight(1f)
-                )
-            }
 
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -205,7 +214,11 @@ fun PerspectiveSettingsSheet(
             )
 
             PerspectiveSliderRow(
-                label = if (settings.viewMode == CardViewMode.CAROUSEL) "Separación horizontal" else "Separación de cascada",
+                label = when (settings.viewMode) {
+                    CardViewMode.CAROUSEL -> "Separación horizontal"
+                    CardViewMode.VERTICAL_CAROUSEL -> "Separación vertical"
+                    CardViewMode.CASCADE -> "Separación de cascada"
+                },
                 valueText = "${settings.cardSpacingDp.roundToInt()} dp",
                 value = settings.cardSpacingDp,
                 valueRange = 34f..92f,
@@ -232,6 +245,51 @@ fun PerspectiveSettingsSheet(
             )
 
             Spacer(modifier = Modifier.height(6.dp))
+        }
+    }
+}
+
+@Composable
+private fun ViewModeOptionCard(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = CardeckColors.current
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) colors.accentSoft else colors.surfaceElevated,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) colors.accentOutline else colors.outlineGhost
+        ),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) colors.accentContent else colors.textMuted,
+                modifier = Modifier.size(22.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) colors.accentContent else colors.textPrimary,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }
