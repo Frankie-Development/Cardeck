@@ -7,7 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -21,7 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -32,10 +30,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -53,9 +49,7 @@ fun AddCardSheet(
     groupName: String,
     frontUri: Uri?,
     backUri: Uri?,
-    onTakeFrontPhoto: () -> Unit,
-    onTakeBackPhoto: () -> Unit,
-    onScanBothSidesMlKit: () -> Unit,
+    onScanBothSides: () -> Unit,
     onPickFrontGallery: () -> Unit,
     onPickBackGallery: () -> Unit,
     onClearFront: () -> Unit,
@@ -87,13 +81,35 @@ fun AddCardSheet(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Grupo: $groupName · Cámara nativa instantánea + auto-recorte y OCR",
+                    text = "Grupo: $groupName · Recorte automático, filtros y OCR incluidos",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textMuted
                 )
             }
 
-            // Captura rápida por cara con cámara nativa (sin lag ni desenfoque) o galería
+            // Acción principal: Escáner ML Kit (frente y reverso en un solo flujo con filtros y recorte)
+            Button(
+                onClick = onScanBothSides,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = TarjeteroColors.filledButtonColors(),
+                border = TarjeteroColors.filledButtonBorder()
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DocumentScanner,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "Escanear frente y reverso (Cámara)",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -101,31 +117,26 @@ fun AddCardSheet(
                 CardSideSlot(
                     label = "Frente",
                     uri = frontUri,
-                    onCamera = onTakeFrontPhoto,
-                    onGallery = onPickFrontGallery,
+                    onPick = onPickFrontGallery,
                     onClear = onClearFront,
                     modifier = Modifier.weight(1f)
                 )
                 CardSideSlot(
                     label = "Reverso (opcional)",
                     uri = backUri,
-                    onCamera = onTakeBackPhoto,
-                    onGallery = onPickBackGallery,
+                    onPick = onPickBackGallery,
                     onClear = onClearBack,
                     modifier = Modifier.weight(1f)
                 )
             }
 
-            // Botón principal para crear la tarjeta y ejecutar OCR
-            Button(
+            FilledTonalButton(
                 onClick = onSaveCard,
                 enabled = frontUri != null || backUri != null,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = TarjeteroColors.filledButtonColors(),
-                border = TarjeteroColors.filledButtonBorder()
+                    .height(50.dp),
+                shape = RoundedCornerShape(16.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.AutoAwesome,
@@ -135,31 +146,7 @@ fun AddCardSheet(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "Crear tarjeta y extraer texto (OCR)",
-                    style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold
-                )
-            }
-
-            // Alternativa opcional: Escáner automático de Google ML Kit
-            OutlinedButton(
-                onClick = onScanBothSidesMlKit,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, colors.outlineGhost)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.DocumentScanner,
-                    contentDescription = null,
-                    tint = colors.textMuted,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Usar escáner de documentos Google (opcional)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.textMuted
                 )
             }
 
@@ -172,15 +159,14 @@ fun AddCardSheet(
 private fun CardSideSlot(
     label: String,
     uri: Uri?,
-    onCamera: () -> Unit,
-    onGallery: () -> Unit,
+    onPick: () -> Unit,
     onClear: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = TarjeteroColors.current
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Text(
             text = label,
@@ -191,7 +177,7 @@ private fun CardSideSlot(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(BUSINESS_CARD_ASPECT_RATIO)
-                .clickable { onCamera() },
+                .clickable { onPick() },
             shape = RoundedCornerShape(14.dp),
             color = colors.surfaceElevated,
             border = BorderStroke(1.dp, colors.outlineGhost)
@@ -229,59 +215,19 @@ private fun CardSideSlot(
                         verticalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.CameraAlt,
+                            imageVector = Icons.Rounded.PhotoLibrary,
                             contentDescription = null,
                             tint = colors.accentContent,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(24.dp)
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Tomar foto",
+                            text = "Subir imagen",
                             style = MaterialTheme.typography.labelMedium,
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.Medium
+                            color = colors.textMuted
                         )
                     }
                 }
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            FilledTonalButton(
-                onClick = onCamera,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(34.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.CameraAlt,
-                    contentDescription = "Cámara",
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Foto", style = MaterialTheme.typography.labelSmall)
-            }
-            TextButton(
-                onClick = onGallery,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(34.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PhotoLibrary,
-                    contentDescription = "Galería",
-                    tint = colors.accentContent,
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Galería", style = MaterialTheme.typography.labelSmall, color = colors.accentContent)
             }
         }
     }

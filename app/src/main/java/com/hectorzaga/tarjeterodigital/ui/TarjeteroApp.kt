@@ -1,16 +1,12 @@
 package com.hectorzaga.tarjeterodigital.ui
 
-import android.Manifest
 import android.app.Activity
-import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -90,21 +86,13 @@ import com.hectorzaga.tarjeterodigital.ui.theme.TarjeteroColors
 import com.hectorzaga.tarjeterodigital.ui.theme.TarjeteroTheme
 import com.hectorzaga.tarjeterodigital.ui.viewmodel.TarjeteroViewModel
 import kotlinx.coroutines.launch
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.UUID
 
 private enum class ScanTarget {
     NEW_CARD,
     ATTACH_BACK_TO_FOCUSED
-}
-
-private enum class CameraCaptureTarget {
-    FRONT,
-    BACK,
-    FOCUSED_BACK
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -130,8 +118,6 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
     var pendingFrontAutoCrop by remember { mutableStateOf(true) }
     var pendingBackAutoCrop by remember { mutableStateOf(true) }
     var activeScanTarget by remember { mutableStateOf(ScanTarget.NEW_CARD) }
-    var activeCameraTarget by remember { mutableStateOf(CameraCaptureTarget.FRONT) }
-    var pendingCameraOutputUri by remember { mutableStateOf<Uri?>(null) }
 
     val pagerState = rememberPagerState(
         initialPage = 0,
@@ -218,72 +204,6 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
         if (uri != null) {
             pendingBackUri = uri
             pendingBackAutoCrop = true
-        }
-    }
-
-    // Launcher de cámara nativa (enfoque instantáneo sin lag de ML Kit auto-capture)
-    val takePictureLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { success ->
-        val capturedUri = pendingCameraOutputUri
-        if (success && capturedUri != null) {
-            when (activeCameraTarget) {
-                CameraCaptureTarget.FRONT -> {
-                    pendingFrontUri = capturedUri
-                    pendingFrontAutoCrop = true
-                }
-                CameraCaptureTarget.BACK -> {
-                    pendingBackUri = capturedUri
-                    pendingBackAutoCrop = true
-                }
-                CameraCaptureTarget.FOCUSED_BACK -> {
-                    val focusedId = state.focusedCardId
-                    if (focusedId != null) {
-                        viewModel.attachSideImage(
-                            cardId = focusedId,
-                            isFront = false,
-                            uri = capturedUri,
-                            applyAutoCrop = true
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    fun launchNativeCameraNow(target: CameraCaptureTarget) {
-        activeCameraTarget = target
-        val capturesDir = File(context.cacheDir, "camera_captures").apply { if (!exists()) mkdirs() }
-        val photoFile = File(capturesDir, "capture_${UUID.randomUUID()}.jpg")
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            photoFile
-        )
-        pendingCameraOutputUri = uri
-        takePictureLauncher.launch(uri)
-    }
-
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            launchNativeCameraNow(activeCameraTarget)
-        } else {
-            viewModel.showMessage("Se requiere permiso de cámara para tomar fotos")
-        }
-    }
-
-    fun requestNativeCamera(target: CameraCaptureTarget) {
-        activeCameraTarget = target
-        val hasPerm = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.CAMERA
-        ) == PackageManager.PERMISSION_GRANTED
-        if (hasPerm) {
-            launchNativeCameraNow(target)
-        } else {
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
@@ -570,7 +490,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                             onDeleteCard = { deletingCard = focusedCard },
                             onReRunOcr = { viewModel.reRunOcr(focusedCard.id) },
                             onAddOrReplaceBack = {
-                                requestNativeCamera(CameraCaptureTarget.FOCUSED_BACK)
+                                launchDocumentScanner(pageLimit = 1, target = ScanTarget.ATTACH_BACK_TO_FOCUSED)
                             },
                             onCopyFeedback = { msg -> viewModel.showMessage(msg) }
                         )
@@ -622,9 +542,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                 groupName = currentGroup.name,
                 frontUri = pendingFrontUri,
                 backUri = pendingBackUri,
-                onTakeFrontPhoto = { requestNativeCamera(CameraCaptureTarget.FRONT) },
-                onTakeBackPhoto = { requestNativeCamera(CameraCaptureTarget.BACK) },
-                onScanBothSidesMlKit = {
+                onScanBothSides = {
                     launchDocumentScanner(pageLimit = 2, target = ScanTarget.NEW_CARD)
                 },
                 onPickFrontGallery = {
