@@ -1,6 +1,7 @@
 package com.frankie.dev.cardeck.ui.viewmodel
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.AndroidViewModel
@@ -8,11 +9,17 @@ import androidx.lifecycle.viewModelScope
 import com.frankie.dev.cardeck.data.BusinessCardEntity
 import com.frankie.dev.cardeck.data.CardGroupEntity
 import com.frankie.dev.cardeck.data.CardImageStorage
+import com.frankie.dev.cardeck.data.CardShareManager
 import com.frankie.dev.cardeck.data.CardeckBackupManager
 import com.frankie.dev.cardeck.data.CardeckDatabase
 import com.frankie.dev.cardeck.ocr.CardAutoCropper
 import com.frankie.dev.cardeck.ocr.CardOcrProcessor
 import com.frankie.dev.cardeck.ocr.CardQrProcessor
+import com.frankie.dev.cardeck.transfer.CardTransferLink
+import com.frankie.dev.cardeck.transfer.CardTransferProtocol
+import com.frankie.dev.cardeck.transfer.CardTransferState
+import com.frankie.dev.cardeck.transfer.NearbyCardTransferManager
+import com.frankie.dev.cardeck.transfer.RelayTransferClient
 import com.frankie.dev.cardeck.ui.model.AppThemeMode
 import com.frankie.dev.cardeck.ui.model.AppearancePreferences
 import com.frankie.dev.cardeck.ui.model.AppearanceSettings
@@ -22,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -53,8 +61,20 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
     private val imageStorage = CardImageStorage(application)
     private val ocrProcessor = CardOcrProcessor(application)
     private val backupManager = CardeckBackupManager(application, dao)
+    private val shareManager = CardShareManager(application, dao)
+    private val nearbyTransfer = NearbyCardTransferManager(application)
+    private val relayClient = RelayTransferClient(application)
     private val appearancePrefs = AppearancePreferences(application)
     private val cascadePrefs = Cascade3DPreferences(application)
+
+    private val _pendingImportCardUri = MutableStateFlow<Uri?>(null)
+    val pendingImportCardUri: StateFlow<Uri?> = _pendingImportCardUri.asStateFlow()
+
+    val transferState: StateFlow<CardTransferState> = nearbyTransfer.state
+    val isRelayConfigured: Boolean get() = relayClient.isConfigured
+
+    private var lastTransferCard: BusinessCardEntity? = null
+    private var lastReceiveSessionToken: String? = null
 
     private val _focusedCardId = MutableStateFlow<Long?>(null)
     private val _isCardFlipped = MutableStateFlow(false)
@@ -272,6 +292,148 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
 
     fun showMessage(msg: String) {
         _snackbarMessage.value = msg
+    }
+
+    fun requestImportCard(uri: Uri) {
+        _pendingImportCardUri.value = uri
+    }
+
+    fun dismissImportCard() {
+        _pendingImportCardUri.value = null
+    }
+
+    fun importSharedCard(uri: Uri, targetGroupId: Long, focusAfterImport: Boolean = true) {
+        _pendingImportCardUri.value = null
+        viewModelScope.launch {
+            _processingState.value = true to "Importando tarjeta..."
+            try {
+                val imported = shareManager.importSharedCardFromUri(uri, targetGroupId)
+                if (focusAfterImport) {
+                    _isCardFlipped.value = false
+                    _focusedCardId.value = imported.id
+                }
+                _snackbarMessage.value = "Tarjeta \"${imported.displayTitle}\" importada"
+            } catch (e: Exception) {
+                _snackbarMessage.value = "No se pudo importar: ${e.message ?: "archivo inválido"}"
+            } finally {
+                _processingState.value = false to ""
+            }
+        }
+    }
+
+    fun shareCardPackage(card: BusinessCardEntity, onReady: (Intent) -> Unit) {
+        viewModelScope.launch {
+            _processingState.value = true to "Preparando tarjeta (.cardeck)..."
+            try {
+                val intent = shareManager.createCardPackageShareIntent(card)
+                onReady(intent)
+            } catch (e: Exception) {
+                _snackbarMessage.value = "Error al compartir tarjeta: ${e.message ?: "desconocido"}"
+            } finally {
+                _processingState.value = false to ""
+            }
+        }
+    }
+
+    fun shareCardVCard(card: BusinessCardEntity, onReady: (Intent) -> Unit) {
+        viewModelScope.launch {
+            _processingState.value = true to "Generando contacto (.vcf)..."
+            try {
+                val intent = shareManager.createVCardShareIntent(card)
+                onReady(intent)
+            } catch (e: Exception) {
+                _snackbarMessage.value = "Error al generar vCard: ${e.message ?: "desconocido"}"
+            } finally {
+                _processingState.value = false to ""
+            }
+        }
+    }
+
+    fun shareCardPlainText(card: BusinessCardEntity, onReady: (Intent) -> Unit) {
+        onReady(shareManager.createPlainTextShareIntent(card))
+    }
+
+    fun startNearbySend(card: BusinessCardEntity) {
+        lastTransferCard = card
+        lastReceiveSessionToken = null
+        viewModelScope.launch {
+            try {
+                val packageFile = shareManager.exportCardPackageToFile(card)
+                nearbyTransfer.startSending(packageFile, card.displayTitle)
+            } catch (e: Exception) {
+                _snackbarMessage.value = "Error al preparar envío cercano: ${e.message ?: "desconocido"}"
+            }
+        }
+    }
+
+    fun startNearbyReceive(sessionToken: String) {
+        lastTransferCard = null
+        lastReceiveSessionToken = sessionToken.trim().uppercase()
+        nearbyTransfer.startReceiving(sessionToken)
+    }
+
+    fun handleTransferQrPayload(rawQr: String) {
+        when (val link = CardTransferProtocol.parse(rawQr)) {
+            is CardTransferLink.Nearby -> {
+                startNearbyReceive(link.sessionToken)
+            }
+            is CardTransferLink.Relay -> {
+                if (!relayClient.isConfigured) {
+                    _snackbarMessage.value = "Enlace en la nube detectado: el Cloudflare Worker aún no está activado en esta versión"
+                    return
+                }
+                viewModelScope.launch {
+                    _processingState.value = true to "Descargando tarjeta desde la nube..."
+                    try {
+                        val res = relayClient.downloadCardPackage(link)
+                        res.onSuccess { uri ->
+                            _pendingImportCardUri.value = uri
+                        }.onFailure { err ->
+                            _snackbarMessage.value = err.message ?: "Error al descargar tarjeta desde la nube"
+                        }
+                    } finally {
+                        _processingState.value = false to ""
+                    }
+                }
+            }
+            null -> {
+                _snackbarMessage.value = "El QR escaneado no corresponde a una tarjeta de Cardeck"
+            }
+        }
+    }
+
+    fun retryActiveTransfer() {
+        val card = lastTransferCard
+        val token = lastReceiveSessionToken
+        when {
+            card != null -> startNearbySend(card)
+            !token.isNullOrBlank() -> startNearbyReceive(token)
+        }
+    }
+
+    fun fallbackShareActiveTransfer(onReady: (Intent) -> Unit) {
+        val card = lastTransferCard
+        cancelTransfer()
+        if (card != null) {
+            shareCardPackage(card, onReady)
+        }
+    }
+
+    fun consumeReceivedTransfer(uri: Uri) {
+        nearbyTransfer.cancel()
+        lastReceiveSessionToken = null
+        _pendingImportCardUri.value = uri
+    }
+
+    fun cancelTransfer() {
+        nearbyTransfer.cancel()
+        lastTransferCard = null
+        lastReceiveSessionToken = null
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        nearbyTransfer.cancel()
     }
 
     fun createGroup(name: String, iconKey: String, accentColorHex: String) {

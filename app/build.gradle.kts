@@ -10,6 +10,9 @@ val appVersionCode = rootProject.extra["appVersionCode"] as Int
 val appVersionName = rootProject.extra["appVersionName"] as String
 val appPreReleaseSuffix = rootProject.extra["appPreReleaseSuffix"] as String
 val appBuildId = rootProject.extra["appBuildId"] as String
+val relayBaseUrl = (providers.gradleProperty("cardeck.relayBaseUrl").orNull
+    ?: System.getenv("CARDECK_RELAY_BASE_URL")
+    ?: "").trim()
 
 android {
     namespace = "com.frankie.dev.cardeck"
@@ -24,6 +27,7 @@ android {
 
         buildConfigField("String", "BUILD_ID", "\"$appBuildId\"")
         buildConfigField("String", "BASE_VERSION_NAME", "\"$appVersionName\"")
+        buildConfigField("String", "RELAY_BASE_URL", "\"$relayBaseUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -131,7 +135,10 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
 
     implementation(libs.mlkit.text.recognition)
+    implementation(libs.mlkit.barcode.scanning)
     implementation(libs.mlkit.document.scanner)
+    implementation(libs.play.services.code.scanner)
+    implementation(libs.play.services.nearby)
     implementation(libs.zxing.core)
     implementation(libs.coil.compose)
 

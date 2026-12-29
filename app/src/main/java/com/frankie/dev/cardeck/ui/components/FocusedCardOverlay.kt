@@ -58,8 +58,10 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContactPage
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Email
@@ -74,8 +76,10 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAddAlt1
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -143,6 +147,10 @@ fun FocusedCardOverlay(
     onDeleteCard: () -> Unit,
     onReRunOcr: () -> Unit,
     onScanQr: () -> Unit,
+    onShareNearby: () -> Unit,
+    onShareCardPackage: () -> Unit,
+    onShareVCard: () -> Unit,
+    onSharePlainText: () -> Unit,
     onRetakeFrontPhoto: () -> Unit,
     onPickFrontGallery: () -> Unit,
     onRetakeBackPhoto: () -> Unit,
@@ -356,7 +364,8 @@ fun FocusedCardOverlay(
                     onClick = onToggleFlip,
                     shape = CircleShape,
                     color = colors.surfaceElevated,
-                    tonalElevation = 2.dp
+                    border = BorderStroke(1.dp, colors.outlineGhost),
+                    tonalElevation = 0.dp
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -403,6 +412,10 @@ fun FocusedCardOverlay(
                 onSetExpanded = { isPanelExpanded = it },
                 onReRunOcr = onReRunOcr,
                 onScanQr = onScanQr,
+                onShareNearby = onShareNearby,
+                onShareCardPackage = onShareCardPackage,
+                onShareVCard = onShareVCard,
+                onSharePlainText = onSharePlainText,
                 onCopyText = { label, value ->
                     copyToClipboard(context, label, value)
                     onCopyFeedback("$label copiado")
@@ -534,7 +547,7 @@ private fun InlineEditBottomPanel(
         modifier = modifier,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         color = colors.surfaceCard,
-        tonalElevation = 6.dp,
+        tonalElevation = 0.dp,
         shadowElevation = 14.dp
     ) {
         Column(
@@ -950,6 +963,10 @@ private fun ContactBottomPanel(
     onSetExpanded: (Boolean) -> Unit,
     onReRunOcr: () -> Unit,
     onScanQr: () -> Unit,
+    onShareNearby: () -> Unit,
+    onShareCardPackage: () -> Unit,
+    onShareVCard: () -> Unit,
+    onSharePlainText: () -> Unit,
     onCopyText: (String, String) -> Unit,
     onSaveToAndroidContacts: () -> Unit,
     modifier: Modifier = Modifier
@@ -957,13 +974,14 @@ private fun ContactBottomPanel(
     val context = LocalContext.current
     val colors = CardeckColors.current
     var showRawOcr by remember { mutableStateOf(false) }
+    var showShareDialog by remember { mutableStateOf(false) }
     var pendingPickerAction by remember { mutableStateOf<ContactActionType?>(null) }
 
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         color = colors.surfaceCard,
-        tonalElevation = 6.dp,
+        tonalElevation = 0.dp,
         shadowElevation = 14.dp
     ) {
         Column(
@@ -1018,6 +1036,18 @@ private fun ContactBottomPanel(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         FilledTonalIconButton(
+                            onClick = { showShareDialog = true },
+                            colors = CardeckColors.tonalIconButtonColors(),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = "Compartir tarjeta",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        FilledTonalIconButton(
                             onClick = {
                                 val plain = card.toPlainContactText().ifBlank {
                                     listOf(card.rawFrontText, card.rawBackText)
@@ -1028,6 +1058,7 @@ private fun ContactBottomPanel(
                                     onCopyText("Contacto completo", plain)
                                 }
                             },
+                            colors = CardeckColors.tonalIconButtonColors(),
                             modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
@@ -1097,6 +1128,13 @@ private fun ContactBottomPanel(
                             leadingIcon = { Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(16.dp)) }
                         )
                     }
+                }
+                item {
+                    AssistChip(
+                        onClick = { showShareDialog = true },
+                        label = { Text("Compartir") },
+                        leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    )
                 }
                 item {
                     AssistChip(
@@ -1270,6 +1308,29 @@ private fun ContactBottomPanel(
         }
     }
 
+    if (showShareDialog) {
+        ShareCardDialog(
+            cardTitle = card.displayTitle,
+            onShareNearby = {
+                showShareDialog = false
+                onShareNearby()
+            },
+            onSharePackage = {
+                showShareDialog = false
+                onShareCardPackage()
+            },
+            onShareVCard = {
+                showShareDialog = false
+                onShareVCard()
+            },
+            onSharePlainText = {
+                showShareDialog = false
+                onSharePlainText()
+            },
+            onDismiss = { showShareDialog = false }
+        )
+    }
+
     pendingPickerAction?.let { action ->
         val (title, icon, options) = when (action) {
             ContactActionType.CALL -> Triple("Seleccionar número para llamar", Icons.Rounded.Call, card.phones)
@@ -1290,6 +1351,104 @@ private fun ContactBottomPanel(
             },
             onDismiss = { pendingPickerAction = null }
         )
+    }
+}
+
+@Composable
+private fun ShareCardDialog(
+    cardTitle: String,
+    onShareNearby: () -> Unit,
+    onSharePackage: () -> Unit,
+    onShareVCard: () -> Unit,
+    onSharePlainText: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = CardeckColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surfaceCard,
+        titleContentColor = colors.textPrimary,
+        textContentColor = colors.textPrimary,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Compartir tarjeta", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    text = cardTitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ShareOptionRow(
+                    icon = Icons.Rounded.QrCode2,
+                    title = "Enviar por cercanía (QR sin internet)",
+                    description = "Bluetooth + Wi-Fi Direct · El otro teléfono escanea el QR",
+                    onClick = onShareNearby
+                )
+                ShareOptionRow(
+                    icon = Icons.Rounded.Style,
+                    title = "Tarjeta Cardeck (.cardeck)",
+                    description = "Incluye imágenes, todos los campos y QRs (sin carpetas)",
+                    onClick = onSharePackage
+                )
+                ShareOptionRow(
+                    icon = Icons.Rounded.ContactPage,
+                    title = "Contacto vCard (.vcf)",
+                    description = "Compatible con Contactos de Android/iOS y WhatsApp",
+                    onClick = onShareVCard
+                )
+                ShareOptionRow(
+                    icon = Icons.Rounded.Description,
+                    title = "Texto plano",
+                    description = "Datos escritos listos para pegar o enviar por mensaje",
+                    onClick = onSharePlainText
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar", color = colors.textMuted)
+            }
+        }
+    )
+}
+
+@Composable
+private fun ShareOptionRow(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    onClick: () -> Unit
+) {
+    val colors = CardeckColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.surfaceElevated)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(colors.accentSoft),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = colors.accentContent, modifier = Modifier.size(20.dp))
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
+            Text(description, style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
+        }
     }
 }
 

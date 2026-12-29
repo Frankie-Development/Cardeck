@@ -1,6 +1,7 @@
 package com.frankie.dev.cardeck.ui
 
 import android.app.Activity
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -15,6 +16,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -71,14 +74,20 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import com.frankie.dev.cardeck.BuildConfig
 import com.frankie.dev.cardeck.data.BusinessCardEntity
 import com.frankie.dev.cardeck.data.CardGroupEntity
+import com.frankie.dev.cardeck.transfer.CardTransferState
+import com.frankie.dev.cardeck.transfer.NearbyPermissionsHelper
 import com.frankie.dev.cardeck.ui.components.AddCardSheet
 import com.frankie.dev.cardeck.ui.components.CardCascade3D
+import com.frankie.dev.cardeck.ui.components.CardTransferDialog
 import com.frankie.dev.cardeck.ui.components.FocusedCardOverlay
 import com.frankie.dev.cardeck.ui.components.GroupEditorDialog
 import com.frankie.dev.cardeck.ui.components.PerspectiveSettingsSheet
@@ -108,6 +117,8 @@ private enum class ScanTarget {
 @Composable
 fun CardeckApp(viewModel: CardeckViewModel) {
     val state by viewModel.uiState.collectAsState()
+    val pendingImportCardUri by viewModel.pendingImportCardUri.collectAsState()
+    val transferState by viewModel.transferState.collectAsState()
     val updateState by AppUpdateManager.state.collectAsState()
     val context = LocalContext.current
     val activity = context as? Activity
@@ -153,6 +164,11 @@ fun CardeckApp(viewModel: CardeckViewModel) {
         viewModel.clearSnackbar()
     }
 
+    LaunchedEffect(transferState) {
+        val received = transferState as? CardTransferState.ReceivedSuccess ?: return@LaunchedEffect
+        viewModel.consumeReceivedTransfer(received.fileUri)
+    }
+
     BackHandler(enabled = showSettingsScreen || state.focusedCard != null) {
         when {
             showSettingsScreen -> showSettingsScreen = false
@@ -175,6 +191,56 @@ fun CardeckApp(viewModel: CardeckViewModel) {
         if (uri != null) {
             viewModel.importBackup(uri)
         }
+    }
+
+    val importCardLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.requestImportCard(uri)
+        }
+    }
+
+    fun launchShareChooser(intent: Intent) {
+        runCatching { context.startActivity(intent) }
+            .onFailure { viewModel.showMessage("No se pudo abrir el menú para compartir") }
+    }
+
+    val nearbyPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val allGranted = results.values.all { it }
+        if (allGranted) {
+            viewModel.retryActiveTransfer()
+        } else {
+            viewModel.showMessage("Se requieren permisos de dispositivos cercanos para transferir sin internet")
+        }
+    }
+
+    val enableBluetoothLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.retryActiveTransfer()
+    }
+
+    fun launchTransferQrScanner() {
+        val options = GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .enableAutoZoom()
+            .build()
+        GmsBarcodeScanning.getClient(context, options)
+            .startScan()
+            .addOnSuccessListener { barcode ->
+                val raw = barcode.rawValue
+                if (!raw.isNullOrBlank()) {
+                    viewModel.handleTransferQrPayload(raw)
+                } else {
+                    viewModel.showMessage("No se pudo leer contenido del código QR")
+                }
+            }
+            .addOnFailureListener { e ->
+                viewModel.showMessage("Escáner QR no disponible: ${e.localizedMessage ?: "intenta de nuevo"}")
+            }
     }
 
     // Launcher ML Kit Document Scanner (auto-recorte de perspectiva frente + reverso)
@@ -370,6 +436,13 @@ fun CardeckApp(viewModel: CardeckViewModel) {
                             }
 
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { launchTransferQrScanner() }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.QrCodeScanner,
+                                        contentDescription = "Recibir tarjeta por QR",
+                                        tint = colors.textPrimary
+                                    )
+                                }
                                 IconButton(onClick = {
                                     showSearchBar = !showSearchBar
                                     if (!showSearchBar) viewModel.updateSearchQuery("")
@@ -675,6 +748,9 @@ fun CardeckApp(viewModel: CardeckViewModel) {
                         onImportBackupClick = {
                             importBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
                         },
+                        onImportCardClick = {
+                            importCardLauncher.launch(arrayOf("*/*"))
+                        },
                         onCheckUpdatesClick = {
                             scope.launch {
                                 val res = AppUpdateManager.checkForUpdates(
@@ -727,6 +803,16 @@ fun CardeckApp(viewModel: CardeckViewModel) {
                             onDeleteCard = { deletingCard = focusedCard },
                             onReRunOcr = { viewModel.reRunOcr(focusedCard.id) },
                             onScanQr = { viewModel.scanQrCodesForCard(focusedCard.id) },
+                            onShareNearby = { viewModel.startNearbySend(focusedCard) },
+                            onShareCardPackage = {
+                                viewModel.shareCardPackage(focusedCard) { launchShareChooser(it) }
+                            },
+                            onShareVCard = {
+                                viewModel.shareCardVCard(focusedCard) { launchShareChooser(it) }
+                            },
+                            onSharePlainText = {
+                                viewModel.shareCardPlainText(focusedCard) { launchShareChooser(it) }
+                            },
                             onRetakeFrontPhoto = {
                                 editingCardId = focusedCard.id
                                 launchDocumentScanner(pageLimit = 1, target = ScanTarget.EDIT_CARD_FRONT)
@@ -772,7 +858,7 @@ fun CardeckApp(viewModel: CardeckViewModel) {
                         shape = RoundedCornerShape(20.dp),
                         color = colors.surfaceCard,
                         contentColor = colors.textPrimary,
-                        tonalElevation = 8.dp
+                        tonalElevation = 0.dp
                     ) {
                         Column(
                             modifier = Modifier.padding(horizontal = 28.dp, vertical = 22.dp),
@@ -823,6 +909,14 @@ fun CardeckApp(viewModel: CardeckViewModel) {
                         autoCropBack = pendingBackAutoCrop,
                         focusAfterSave = true
                     )
+                },
+                onReceiveByQr = {
+                    showAddCardSheet = false
+                    launchTransferQrScanner()
+                },
+                onImportCardFile = {
+                    showAddCardSheet = false
+                    importCardLauncher.launch(arrayOf("*/*"))
                 },
                 onDismiss = { showAddCardSheet = false }
             )
@@ -896,6 +990,92 @@ fun CardeckApp(viewModel: CardeckViewModel) {
                 onRemindLater = { AppUpdateManager.dismissModalRemindLater() }
             )
         }
+
+        pendingImportCardUri?.let { importUri ->
+            val importOptions = listOf(CardGroupEntity.uncategorized()) + state.normalGroups
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissImportCard() },
+                containerColor = colors.surfaceCard,
+                titleContentColor = colors.textPrimary,
+                textContentColor = colors.textPrimary,
+                title = {
+                    Text(
+                        text = "Importar tarjeta (.cardeck)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Elige en qué carpeta guardar la tarjeta recibida:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textMuted
+                        )
+                        importOptions.forEach { group ->
+                            val groupAccent = GroupIconCatalog.parseColor(group.accentColorHex, colors.accent)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(colors.surfaceElevated)
+                                    .clickable {
+                                        showSettingsScreen = false
+                                        viewModel.importSharedCard(importUri, group.id, focusAfterImport = true)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = GroupIconCatalog.iconFor(group.iconKey),
+                                    contentDescription = null,
+                                    tint = if (group.isUncategorized) colors.textMuted else groupAccent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = group.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.textPrimary,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = { viewModel.dismissImportCard() }) {
+                        Text("Cancelar", color = colors.textMuted)
+                    }
+                }
+            )
+        }
+
+        CardTransferDialog(
+            state = transferState,
+            onRequestPermissions = { perms ->
+                nearbyPermissionsLauncher.launch(perms.toTypedArray())
+            },
+            onRequestEnableBluetooth = {
+                runCatching {
+                    enableBluetoothLauncher.launch(NearbyPermissionsHelper.buildEnableBluetoothIntent())
+                }.onFailure {
+                    viewModel.showMessage("Activa Bluetooth desde los ajustes de tu teléfono")
+                }
+            },
+            onOpenLocationSettings = {
+                runCatching { context.startActivity(NearbyPermissionsHelper.buildLocationSettingsIntent()) }
+            },
+            onOpenWifiSettings = {
+                runCatching { context.startActivity(NearbyPermissionsHelper.buildWifiSettingsIntent()) }
+            },
+            onRetry = { viewModel.retryActiveTransfer() },
+            onFallbackShareFile = {
+                viewModel.fallbackShareActiveTransfer { launchShareChooser(it) }
+            },
+            onDismiss = { viewModel.cancelTransfer() }
+        )
 
         deletingCard?.let { card ->
             AlertDialog(

@@ -6,6 +6,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.IconButtonColors
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -21,12 +23,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.frankie.dev.cardeck.ui.model.AppThemeMode
 import com.frankie.dev.cardeck.ui.model.AppearanceSettings
 
-// Superficies Oscuras (clon Stitch / nfc-bridge-android)
+// Superficies Oscuras base
 private val CanvasDark = Color(0xFF121212)
 private val SurfaceCardDark = Color(0xFF1E1E1E)
 private val SurfaceElevatedDark = Color(0xFF262626)
@@ -35,7 +38,7 @@ private val OutlineVariantDark = Color(0xFF474646)
 private val TextPrimaryDark = Color(0xFFF3F0EF)
 private val TextMutedDark = Color(0xFFADABAA)
 
-// Superficies Claras
+// Superficies Claras base
 private val CanvasLight = Color(0xFFF8F9FA)
 private val SurfaceCardLight = Color(0xFFFFFFFF)
 private val SurfaceElevatedLight = Color(0xFFECEEF2)
@@ -133,15 +136,35 @@ fun CardeckTheme(
         surfaceColor = contrastReferenceSurface
     )
     val softTintBase = if (lowSurfaceContrast) activeAccentOutline else activeAccent
-    val activeAccentSoft = softTintBase.copy(alpha = if (darkTheme) 0.22f else 0.15f)
+    val activeAccentSoft = if (darkTheme) {
+        lerp(
+            if (appearance.pureBlackBackground) Color(0xFF141414) else SurfaceElevatedDark,
+            softTintBase,
+            0.26f
+        )
+    } else {
+        lerp(Color.White, softTintBase, 0.16f)
+    }
 
+    // Superficies teñidas suavemente con el acento activo para armonizar tarjetas, paneles e inputs
     val customColors = when {
         dynamicScheme != null -> {
             if (darkTheme) {
+                val dynCanvas = if (appearance.pureBlackBackground) Color.Black else dynamicScheme.background
+                val dynCard = if (appearance.pureBlackBackground) {
+                    lerp(Color(0xFF0C0C0E), activeAccent, 0.04f)
+                } else {
+                    dynamicScheme.surfaceContainer
+                }
+                val dynElevated = if (appearance.pureBlackBackground) {
+                    lerp(Color(0xFF151518), activeAccent, 0.08f)
+                } else {
+                    dynamicScheme.surfaceContainerHigh
+                }
                 CardeckCustomColors(
-                    canvas = if (appearance.pureBlackBackground) Color.Black else dynamicScheme.background,
-                    surfaceCard = if (appearance.pureBlackBackground) Color(0xFF0D0F0E) else dynamicScheme.surfaceContainer,
-                    surfaceElevated = dynamicScheme.surfaceContainerHigh,
+                    canvas = dynCanvas,
+                    surfaceCard = dynCard,
+                    surfaceElevated = dynElevated,
                     outlineGhost = dynamicScheme.outlineVariant,
                     textPrimary = dynamicScheme.onBackground,
                     textMuted = dynamicScheme.onSurfaceVariant,
@@ -180,11 +203,28 @@ fun CardeckTheme(
             }
         }
         darkTheme -> {
+            val tintedCanvas = if (appearance.pureBlackBackground) {
+                Color.Black
+            } else {
+                lerp(CanvasDark, softTintBase, 0.03f)
+            }
+            val tintedCard = if (appearance.pureBlackBackground) {
+                lerp(Color(0xFF0E0E10), softTintBase, 0.05f)
+            } else {
+                lerp(SurfaceCardDark, softTintBase, 0.07f)
+            }
+            val tintedElevated = if (appearance.pureBlackBackground) {
+                lerp(Color(0xFF17171A), softTintBase, 0.09f)
+            } else {
+                lerp(SurfaceElevatedDark, softTintBase, 0.12f)
+            }
+            val tintedOutline = lerp(OutlineGhostDark, softTintBase, 0.16f)
+
             CardeckCustomColors(
-                canvas = if (appearance.pureBlackBackground) Color.Black else CanvasDark,
-                surfaceCard = if (appearance.pureBlackBackground) Color(0xFF0E0E0E) else SurfaceCardDark,
-                surfaceElevated = if (appearance.pureBlackBackground) Color(0xFF191919) else SurfaceElevatedDark,
-                outlineGhost = OutlineGhostDark,
+                canvas = tintedCanvas,
+                surfaceCard = tintedCard,
+                surfaceElevated = tintedElevated,
+                outlineGhost = tintedOutline,
                 textPrimary = TextPrimaryDark,
                 textMuted = TextMutedDark,
                 accent = activeAccent,
@@ -201,11 +241,16 @@ fun CardeckTheme(
             )
         }
         else -> {
+            val tintedCanvas = lerp(CanvasLight, softTintBase, 0.025f)
+            val tintedCard = lerp(SurfaceCardLight, softTintBase, 0.035f)
+            val tintedElevated = lerp(SurfaceElevatedLight, softTintBase, 0.085f)
+            val tintedOutline = lerp(OutlineGhostLight, softTintBase, 0.16f)
+
             CardeckCustomColors(
-                canvas = CanvasLight,
-                surfaceCard = SurfaceCardLight,
-                surfaceElevated = SurfaceElevatedLight,
-                outlineGhost = OutlineGhostLight,
+                canvas = tintedCanvas,
+                surfaceCard = tintedCard,
+                surfaceElevated = tintedElevated,
+                outlineGhost = tintedOutline,
                 textPrimary = TextPrimaryLight,
                 textMuted = TextMutedLight,
                 accent = activeAccent,
@@ -228,58 +273,77 @@ fun CardeckTheme(
             if (darkTheme && appearance.pureBlackBackground) {
                 dynamicScheme.copy(
                     background = Color.Black,
-                    surface = Color(0xFF0D0F0E),
-                    surfaceContainer = Color(0xFF0E0E0E),
+                    surface = customColors.surfaceCard,
+                    surfaceContainer = customColors.surfaceCard,
                     surfaceContainerLow = Color(0xFF090909),
-                    surfaceContainerHigh = Color(0xFF171717)
+                    surfaceContainerHigh = customColors.surfaceElevated,
+                    secondaryContainer = customColors.accentSoft,
+                    onSecondaryContainer = customColors.accentContent
                 )
             } else {
-                dynamicScheme
+                dynamicScheme.copy(
+                    secondaryContainer = customColors.accentSoft,
+                    onSecondaryContainer = customColors.accentContent
+                )
             }
         }
         darkTheme -> darkColorScheme(
             primary = activeAccent,
             onPrimary = activeOnAccent,
-            primaryContainer = activeAccentSoft,
-            onPrimaryContainer = customColors.textPrimary,
+            primaryContainer = customColors.accentSoft,
+            onPrimaryContainer = customColors.accentContent,
             secondary = activeAccentContent,
             onSecondary = activeOnAccent,
+            secondaryContainer = customColors.accentSoft,
+            onSecondaryContainer = customColors.accentContent,
+            tertiary = activeAccentContent,
+            onTertiary = activeOnAccent,
+            tertiaryContainer = customColors.accentSoft,
+            onTertiaryContainer = customColors.accentContent,
             background = customColors.canvas,
             onBackground = customColors.textPrimary,
             surface = customColors.surfaceCard,
             onSurface = customColors.textPrimary,
             surfaceVariant = customColors.surfaceElevated,
             onSurfaceVariant = customColors.textMuted,
+            surfaceTint = activeAccent,
             surfaceContainerLowest = customColors.canvas,
             surfaceContainerLow = customColors.surfaceCard,
             surfaceContainer = customColors.surfaceCard,
             surfaceContainerHigh = customColors.surfaceElevated,
-            surfaceContainerHighest = Color(0xFF303030),
+            surfaceContainerHighest = lerp(Color(0xFF303030), softTintBase, 0.14f),
             outline = customColors.outlineGhost,
-            outlineVariant = OutlineVariantDark,
+            outlineVariant = lerp(OutlineVariantDark, softTintBase, 0.14f),
             error = StatusRed,
             onError = Color.Black
         )
         else -> lightColorScheme(
             primary = activeAccent,
             onPrimary = activeOnAccent,
-            primaryContainer = activeAccentSoft,
-            onPrimaryContainer = customColors.textPrimary,
+            primaryContainer = customColors.accentSoft,
+            onPrimaryContainer = customColors.accentContent,
             secondary = activeAccentContent,
             onSecondary = activeOnAccent,
+            secondaryContainer = customColors.accentSoft,
+            onSecondaryContainer = customColors.accentContent,
+            tertiary = activeAccentContent,
+            onTertiary = activeOnAccent,
+            tertiaryContainer = customColors.accentSoft,
+            onTertiaryContainer = customColors.accentContent,
             background = customColors.canvas,
             onBackground = customColors.textPrimary,
             surface = customColors.surfaceCard,
             onSurface = customColors.textPrimary,
             surfaceVariant = customColors.surfaceElevated,
             onSurfaceVariant = customColors.textMuted,
+            surfaceTint = activeAccent,
             surfaceContainerLowest = Color.White,
-            surfaceContainerLow = CanvasLight,
-            surfaceContainer = SurfaceCardLight,
-            surfaceContainerHigh = SurfaceElevatedLight,
-            surfaceContainerHighest = Color(0xFFE0E4EC),
+            surfaceContainerLow = customColors.canvas,
+            surfaceContainer = customColors.surfaceCard,
+            surfaceContainerHigh = customColors.surfaceElevated,
+            surfaceContainerHighest = lerp(Color(0xFFE0E4EC), softTintBase, 0.12f),
             outline = customColors.outlineGhost,
-            outlineVariant = OutlineVariantLight,
+            outlineVariant = lerp(OutlineVariantLight, softTintBase, 0.14f),
             error = StatusRedLight,
             onError = Color.White
         )
@@ -314,6 +378,22 @@ object CardeckColors {
     )
 
     @Composable
+    fun tonalButtonColors(): ButtonColors = ButtonDefaults.filledTonalButtonColors(
+        containerColor = current.accentSoft,
+        contentColor = current.accentContent,
+        disabledContainerColor = current.surfaceElevated,
+        disabledContentColor = current.textMuted.copy(alpha = 0.55f)
+    )
+
+    @Composable
+    fun tonalIconButtonColors(): IconButtonColors = IconButtonDefaults.filledTonalIconButtonColors(
+        containerColor = current.accentSoft,
+        contentColor = current.accentContent,
+        disabledContainerColor = current.surfaceElevated,
+        disabledContentColor = current.textMuted.copy(alpha = 0.55f)
+    )
+
+    @Composable
     fun filledButtonBorder(): BorderStroke? =
         if (current.hasLowSurfaceContrast) BorderStroke(1.dp, current.accentOutline) else null
 
@@ -336,14 +416,16 @@ object CardeckColors {
 
     @Composable
     fun outlinedTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = Color.Transparent,
-        unfocusedContainerColor = Color.Transparent,
+        focusedContainerColor = current.surfaceElevated,
+        unfocusedContainerColor = current.surfaceElevated,
         focusedTextColor = current.textPrimary,
         unfocusedTextColor = current.textPrimary,
         focusedBorderColor = current.accentContent,
         unfocusedBorderColor = current.outlineGhost,
         focusedLabelColor = current.accentContent,
         unfocusedLabelColor = current.textMuted,
+        focusedPlaceholderColor = current.textMuted,
+        unfocusedPlaceholderColor = current.textMuted,
         cursorColor = current.accentContent
     )
 }

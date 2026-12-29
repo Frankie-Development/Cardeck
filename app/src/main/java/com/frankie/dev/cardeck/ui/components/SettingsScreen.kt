@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Style
@@ -94,6 +95,7 @@ fun SettingsScreen(
     onAdaptiveContrastChange: (Boolean) -> Unit,
     onExportBackupClick: () -> Unit,
     onImportBackupClick: () -> Unit,
+    onImportCardClick: () -> Unit,
     onCheckUpdatesClick: () -> Unit,
     onOpenUpdateModalClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -408,6 +410,13 @@ fun SettingsScreen(
                         title = "Crear archivo de respaldo (.zip)",
                         description = "Guarda $cardsCount tarjetas, $groupsCount grupos y todas sus fotos en un archivo",
                         onClick = onExportBackupClick
+                    )
+                    HorizontalDivider(color = colors.outlineGhost)
+                    ActionSettingsRow(
+                        icon = Icons.Rounded.FileOpen,
+                        title = "Importar tarjeta (.cardeck)",
+                        description = "Agrega una tarjeta compartida individual con sus imágenes, campos y códigos QR",
+                        onClick = onImportCardClick
                     )
                 }
             }
