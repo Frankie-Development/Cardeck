@@ -13,7 +13,10 @@ import com.frankie.dev.cardeck.data.CardShareManager
 import com.frankie.dev.cardeck.data.CardUidGenerator
 import com.frankie.dev.cardeck.data.CardeckBackupManager
 import com.frankie.dev.cardeck.data.CardeckDatabase
+import com.frankie.dev.cardeck.data.InspectedCardeckPackage
 import com.frankie.dev.cardeck.data.SharedCardPayload
+import com.frankie.dev.cardeck.data.SharedCollectionPayload
+import com.frankie.dev.cardeck.data.SharedGroupMeta
 import com.frankie.dev.cardeck.ocr.CardAutoCropper
 import com.frankie.dev.cardeck.ocr.CardOcrProcessor
 import com.frankie.dev.cardeck.ocr.CardQrProcessor
@@ -38,13 +41,29 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-data class PendingCardImport(
-    val uri: Uri,
-    val payload: SharedCardPayload,
-    val resolvedUid: String,
-    val matchingCard: BusinessCardEntity? = null,
-    val forceCreateNew: Boolean = false
-)
+sealed interface PendingPackageImport {
+    val uri: Uri
+
+    data class SingleCard(
+        override val uri: Uri,
+        val payload: SharedCardPayload,
+        val resolvedUid: String,
+        val matchingCard: BusinessCardEntity? = null,
+        val forceCreateNew: Boolean = false
+    ) : PendingPackageImport
+
+    data class Collection(
+        override val uri: Uri,
+        val payload: SharedCollectionPayload,
+        val matchingCardsCount: Int
+    ) : PendingPackageImport
+}
+
+private sealed interface NearbySendTarget {
+    data class SingleCard(val card: BusinessCardEntity) : NearbySendTarget
+    data class Folder(val group: CardGroupEntity) : NearbySendTarget
+    data object FullDeck : NearbySendTarget
+}
 
 data class CardeckUiState(
     val groups: List<CardGroupEntity> = emptyList(),
@@ -77,13 +96,13 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
     private val appearancePrefs = AppearancePreferences(application)
     private val cascadePrefs = Cascade3DPreferences(application)
 
-    private val _pendingCardImport = MutableStateFlow<PendingCardImport?>(null)
-    val pendingCardImport: StateFlow<PendingCardImport?> = _pendingCardImport.asStateFlow()
+    private val _pendingPackageImport = MutableStateFlow<PendingPackageImport?>(null)
+    val pendingPackageImport: StateFlow<PendingPackageImport?> = _pendingPackageImport.asStateFlow()
 
     val transferState: StateFlow<CardTransferState> = nearbyTransfer.state
     val isRelayConfigured: Boolean get() = relayClient.isConfigured
 
-    private var lastTransferCard: BusinessCardEntity? = null
+    private var lastSendTarget: NearbySendTarget? = null
     private var lastReceiveSessionToken: String? = null
 
     private val _focusedCardId = MutableStateFlow<Long?>(null)
@@ -149,6 +168,8 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
                     card.company.lowercase().contains(q) ||
                     card.jobTitle.lowercase().contains(q) ||
                     card.phonesJson.lowercase().contains(q) ||
+                    card.bankAccountsJson.lowercase().contains(q) ||
+                    card.interbankAccountsJson.lowercase().contains(q) ||
                     card.emailsJson.lowercase().contains(q) ||
                     card.rawFrontText.lowercase().contains(q) ||
                     card.rawBackText.lowercase().contains(q)
@@ -252,8 +273,13 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _processingState.value = true to "Creando archivo de respaldo..."
             try {
-                val summary = backupManager.exportToUri(targetUri, uiState.value.allCards)
-                _snackbarMessage.value = "Respaldo guardado (${summary.cardsCount} tarjetas, ${summary.imagesCount} fotos)"
+                val summary = backupManager.exportToUri(
+                    targetUri = targetUri,
+                    cards = uiState.value.allCards,
+                    appearance = _appearance.value,
+                    cascade = _cascadeSettings.value
+                )
+                _snackbarMessage.value = "Respaldo guardado (${summary.cardsCount} tarjetas, ${summary.imagesCount} fotos y configuración)"
             } catch (e: Exception) {
                 _snackbarMessage.value = "Error al exportar respaldo: ${e.message ?: "desconocido"}"
             } finally {
@@ -267,7 +293,16 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
             _processingState.value = true to "Restaurando respaldo..."
             try {
                 val summary = backupManager.importFromUri(sourceUri)
-                _snackbarMessage.value = "Restaurado: ${summary.cardsCount} tarjetas y ${summary.groupsCount} grupos"
+                summary.restoredAppearance?.let { restored ->
+                    _appearance.value = restored
+                    appearancePrefs.save(restored)
+                }
+                summary.restoredCascade?.let { restored ->
+                    _cascadeSettings.value = restored
+                    cascadePrefs.save(restored)
+                }
+                val configSuffix = if (summary.restoredAppearance != null) " y configuración" else ""
+                _snackbarMessage.value = "Restaurado: ${summary.cardsCount} tarjetas, ${summary.groupsCount} grupos$configSuffix"
             } catch (e: Exception) {
                 _snackbarMessage.value = "Error al restaurar respaldo: ${e.message ?: "archivo inválido"}"
             } finally {
@@ -319,28 +354,47 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
 
     fun requestImportCard(uri: Uri) {
         viewModelScope.launch {
-            _processingState.value = true to "Leyendo tarjeta (.cardeck)..."
+            _processingState.value = true to "Leyendo paquete (.cardeck)..."
             try {
-                val payload = shareManager.inspectSharedCard(uri)
-                val resolvedUid = CardUidGenerator.generate(
-                    phones = payload.phones,
-                    existingUid = payload.cardUid
-                )
                 val existingCards = withContext(Dispatchers.IO) { dao.getAllCardsSnapshot() }
-                val match = CardUidGenerator.findMatchingCard(
-                    incomingUid = payload.cardUid.ifBlank { resolvedUid },
-                    incomingPhones = payload.phones,
-                    existingCards = existingCards
-                )
-                _pendingCardImport.value = PendingCardImport(
-                    uri = uri,
-                    payload = payload,
-                    resolvedUid = resolvedUid,
-                    matchingCard = match,
-                    forceCreateNew = false
-                )
+                when (val inspected = shareManager.inspectPackage(uri)) {
+                    is InspectedCardeckPackage.SingleCard -> {
+                        val payload = inspected.payload
+                        val resolvedUid = CardUidGenerator.generate(
+                            phones = payload.phones,
+                            existingUid = payload.cardUid
+                        )
+                        val match = CardUidGenerator.findMatchingCard(
+                            incomingUid = payload.cardUid.ifBlank { resolvedUid },
+                            incomingPhones = payload.phones,
+                            existingCards = existingCards
+                        )
+                        _pendingPackageImport.value = PendingPackageImport.SingleCard(
+                            uri = uri,
+                            payload = payload,
+                            resolvedUid = resolvedUid,
+                            matchingCard = match,
+                            forceCreateNew = false
+                        )
+                    }
+                    is InspectedCardeckPackage.Collection -> {
+                        val payload = inspected.payload
+                        val matchesCount = payload.cards.count { item ->
+                            CardUidGenerator.findMatchingCard(
+                                incomingUid = item.cardUid,
+                                incomingPhones = item.phones,
+                                existingCards = existingCards
+                            ) != null
+                        }
+                        _pendingPackageImport.value = PendingPackageImport.Collection(
+                            uri = uri,
+                            payload = payload,
+                            matchingCardsCount = matchesCount
+                        )
+                    }
+                }
             } catch (e: Exception) {
-                _snackbarMessage.value = "No se pudo leer la tarjeta: ${e.message ?: "archivo inválido"}"
+                _snackbarMessage.value = "No se pudo leer el paquete: ${e.message ?: "archivo inválido"}"
             } finally {
                 _processingState.value = false to ""
             }
@@ -348,16 +402,21 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun chooseImportAsNewCard() {
-        _pendingCardImport.update { it?.copy(forceCreateNew = true) }
+        _pendingPackageImport.update { current ->
+            (current as? PendingPackageImport.SingleCard)?.copy(forceCreateNew = true) ?: current
+        }
     }
 
     fun dismissImportCard() {
-        _pendingCardImport.value = null
+        _pendingPackageImport.value = null
     }
 
-    fun updateExistingCardFromImport(pending: PendingCardImport, focusAfterUpdate: Boolean = true) {
+    fun updateExistingCardFromImport(
+        pending: PendingPackageImport.SingleCard,
+        focusAfterUpdate: Boolean = true
+    ) {
         val existing = pending.matchingCard ?: return
-        _pendingCardImport.value = null
+        _pendingPackageImport.value = null
         viewModelScope.launch {
             _processingState.value = true to "Actualizando tarjeta..."
             try {
@@ -376,7 +435,7 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun importSharedCard(uri: Uri, targetGroupId: Long, focusAfterImport: Boolean = true) {
-        _pendingCardImport.value = null
+        _pendingPackageImport.value = null
         viewModelScope.launch {
             _processingState.value = true to "Importando tarjeta..."
             try {
@@ -394,6 +453,63 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun importSharedCardCreatingGroup(
+        uri: Uri,
+        groupMeta: SharedGroupMeta,
+        focusAfterImport: Boolean = true
+    ) {
+        _pendingPackageImport.value = null
+        viewModelScope.launch {
+            _processingState.value = true to "Creando carpeta e importando tarjeta..."
+            try {
+                val imported = shareManager.importSharedCardCreatingGroup(uri, groupMeta)
+                if (focusAfterImport) {
+                    _isCardFlipped.value = false
+                    _focusedCardId.value = imported.id
+                }
+                _snackbarMessage.value = "Tarjeta \"${imported.displayTitle}\" guardada en \"${groupMeta.name}\""
+            } catch (e: Exception) {
+                _snackbarMessage.value = "No se pudo importar: ${e.message ?: "archivo inválido"}"
+            } finally {
+                _processingState.value = false to ""
+            }
+        }
+    }
+
+    fun importSharedCollection(
+        pending: PendingPackageImport.Collection,
+        updateMatchingCards: Boolean
+    ) {
+        _pendingPackageImport.value = null
+        viewModelScope.launch {
+            _processingState.value = true to if (pending.payload.isFullDeck) {
+                "Importando tarjetero..."
+            } else {
+                "Importando carpeta \"${pending.payload.title}\"..."
+            }
+            try {
+                val summary = shareManager.importCollectionFromUri(
+                    sourceUri = pending.uri,
+                    updateMatchingCards = updateMatchingCards
+                )
+                val parts = buildList {
+                    if (summary.cardsImported > 0) add("${summary.cardsImported} importada(s)")
+                    if (summary.cardsUpdated > 0) add("${summary.cardsUpdated} actualizada(s)")
+                    if (summary.groupsCreated > 0) add("${summary.groupsCreated} carpeta(s) creada(s)")
+                }.joinToString(" · ")
+                _snackbarMessage.value = if (parts.isNotBlank()) {
+                    "Paquete importado: $parts"
+                } else {
+                    "Paquete procesado"
+                }
+            } catch (e: Exception) {
+                _snackbarMessage.value = "No se pudo importar el paquete: ${e.message ?: "archivo inválido"}"
+            } finally {
+                _processingState.value = false to ""
+            }
+        }
+    }
+
     fun shareCardPackage(card: BusinessCardEntity, onReady: (Intent) -> Unit) {
         viewModelScope.launch {
             _processingState.value = true to "Preparando tarjeta (.cardeck)..."
@@ -402,6 +518,44 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
                 onReady(intent)
             } catch (e: Exception) {
                 _snackbarMessage.value = "Error al compartir tarjeta: ${e.message ?: "desconocido"}"
+            } finally {
+                _processingState.value = false to ""
+            }
+        }
+    }
+
+    fun shareFolderPackage(group: CardGroupEntity, onReady: (Intent) -> Unit) {
+        val folderCards = uiState.value.cardsByGroup[group.id].orEmpty()
+        if (folderCards.isEmpty()) {
+            _snackbarMessage.value = "La carpeta \"${group.name}\" no tiene tarjetas para compartir"
+            return
+        }
+        viewModelScope.launch {
+            _processingState.value = true to "Preparando carpeta \"${group.name}\"..."
+            try {
+                val intent = shareManager.createFolderPackageShareIntent(group, folderCards)
+                onReady(intent)
+            } catch (e: Exception) {
+                _snackbarMessage.value = "Error al compartir carpeta: ${e.message ?: "desconocido"}"
+            } finally {
+                _processingState.value = false to ""
+            }
+        }
+    }
+
+    fun shareDeckPackage(onReady: (Intent) -> Unit) {
+        val allCards = uiState.value.allCards
+        if (allCards.isEmpty()) {
+            _snackbarMessage.value = "No hay tarjetas en el tarjetero para compartir"
+            return
+        }
+        viewModelScope.launch {
+            _processingState.value = true to "Preparando tarjetero completo..."
+            try {
+                val intent = shareManager.createDeckPackageShareIntent(uiState.value.normalGroups, allCards)
+                onReady(intent)
+            } catch (e: Exception) {
+                _snackbarMessage.value = "Error al compartir tarjetero: ${e.message ?: "desconocido"}"
             } finally {
                 _processingState.value = false to ""
             }
@@ -427,7 +581,7 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun startNearbySend(card: BusinessCardEntity) {
-        lastTransferCard = card
+        lastSendTarget = NearbySendTarget.SingleCard(card)
         lastReceiveSessionToken = null
         viewModelScope.launch {
             try {
@@ -439,8 +593,44 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun startNearbySendFolder(group: CardGroupEntity) {
+        val folderCards = uiState.value.cardsByGroup[group.id].orEmpty()
+        if (folderCards.isEmpty()) {
+            _snackbarMessage.value = "La carpeta \"${group.name}\" no tiene tarjetas para compartir"
+            return
+        }
+        lastSendTarget = NearbySendTarget.Folder(group)
+        lastReceiveSessionToken = null
+        viewModelScope.launch {
+            try {
+                val packageFile = shareManager.exportFolderPackageToFile(group, folderCards)
+                nearbyTransfer.startSending(packageFile, "Carpeta: ${group.name} (${folderCards.size})")
+            } catch (e: Exception) {
+                _snackbarMessage.value = "Error al preparar envío de carpeta: ${e.message ?: "desconocido"}"
+            }
+        }
+    }
+
+    fun startNearbySendDeck() {
+        val allCards = uiState.value.allCards
+        if (allCards.isEmpty()) {
+            _snackbarMessage.value = "No hay tarjetas en el tarjetero para compartir"
+            return
+        }
+        lastSendTarget = NearbySendTarget.FullDeck
+        lastReceiveSessionToken = null
+        viewModelScope.launch {
+            try {
+                val packageFile = shareManager.exportDeckPackageToFile(uiState.value.normalGroups, allCards)
+                nearbyTransfer.startSending(packageFile, "Tarjetero completo (${allCards.size} tarjetas)")
+            } catch (e: Exception) {
+                _snackbarMessage.value = "Error al preparar envío del tarjetero: ${e.message ?: "desconocido"}"
+            }
+        }
+    }
+
     fun startNearbyReceive(sessionToken: String) {
-        lastTransferCard = null
+        lastSendTarget = null
         lastReceiveSessionToken = sessionToken.trim().uppercase()
         nearbyTransfer.startReceiving(sessionToken)
     }
@@ -476,19 +666,24 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun retryActiveTransfer() {
-        val card = lastTransferCard
+        val target = lastSendTarget
         val token = lastReceiveSessionToken
         when {
-            card != null -> startNearbySend(card)
+            target is NearbySendTarget.SingleCard -> startNearbySend(target.card)
+            target is NearbySendTarget.Folder -> startNearbySendFolder(target.group)
+            target is NearbySendTarget.FullDeck -> startNearbySendDeck()
             !token.isNullOrBlank() -> startNearbyReceive(token)
         }
     }
 
     fun fallbackShareActiveTransfer(onReady: (Intent) -> Unit) {
-        val card = lastTransferCard
+        val target = lastSendTarget
         cancelTransfer()
-        if (card != null) {
-            shareCardPackage(card, onReady)
+        when (target) {
+            is NearbySendTarget.SingleCard -> shareCardPackage(target.card, onReady)
+            is NearbySendTarget.Folder -> shareFolderPackage(target.group, onReady)
+            is NearbySendTarget.FullDeck -> shareDeckPackage(onReady)
+            null -> Unit
         }
     }
 
@@ -500,7 +695,7 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
 
     fun cancelTransfer() {
         nearbyTransfer.cancel()
-        lastTransferCard = null
+        lastSendTarget = null
         lastReceiveSessionToken = null
     }
 
@@ -651,6 +846,8 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
                     jobTitle = parsed.jobTitle,
                     company = parsed.company,
                     phonesJson = BusinessCardEntity.encodeStringList(parsed.phones),
+                    bankAccountsJson = BusinessCardEntity.encodeStringList(parsed.bankAccounts),
+                    interbankAccountsJson = BusinessCardEntity.encodeStringList(parsed.interbankAccounts),
                     emailsJson = BusinessCardEntity.encodeStringList(parsed.emails),
                     websitesJson = BusinessCardEntity.encodeStringList(parsed.websites),
                     socialsJson = BusinessCardEntity.encodeStringList(parsed.socials),
@@ -725,6 +922,8 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
                     jobTitle = card.jobTitle.ifBlank { parsed.jobTitle },
                     company = card.company.ifBlank { parsed.company },
                     phonesJson = BusinessCardEntity.encodeStringList(mergedPhones),
+                    bankAccountsJson = BusinessCardEntity.encodeStringList((card.bankAccounts + parsed.bankAccounts).distinct()),
+                    interbankAccountsJson = BusinessCardEntity.encodeStringList((card.interbankAccounts + parsed.interbankAccounts).distinct()),
                     emailsJson = BusinessCardEntity.encodeStringList((card.emails + parsed.emails).distinct()),
                     websitesJson = BusinessCardEntity.encodeStringList((card.websites + parsed.websites).distinct()),
                     socialsJson = BusinessCardEntity.encodeStringList((card.socials + parsed.socials).distinct()),
@@ -760,6 +959,8 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
                         jobTitle = parsed.jobTitle.ifBlank { card.jobTitle },
                         company = parsed.company.ifBlank { card.company },
                         phonesJson = BusinessCardEntity.encodeStringList(resolvedPhones),
+                        bankAccountsJson = BusinessCardEntity.encodeStringList(parsed.bankAccounts.ifEmpty { card.bankAccounts }),
+                        interbankAccountsJson = BusinessCardEntity.encodeStringList(parsed.interbankAccounts.ifEmpty { card.interbankAccounts }),
                         emailsJson = BusinessCardEntity.encodeStringList(parsed.emails.ifEmpty { card.emails }),
                         websitesJson = BusinessCardEntity.encodeStringList(parsed.websites.ifEmpty { card.websites }),
                         socialsJson = BusinessCardEntity.encodeStringList(parsed.socials.ifEmpty { card.socials }),

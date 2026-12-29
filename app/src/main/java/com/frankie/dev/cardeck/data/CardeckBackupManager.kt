@@ -2,6 +2,10 @@ package com.frankie.dev.cardeck.data
 
 import android.content.Context
 import android.net.Uri
+import com.frankie.dev.cardeck.ui.model.AppThemeMode
+import com.frankie.dev.cardeck.ui.model.AppearanceSettings
+import com.frankie.dev.cardeck.ui.model.CardViewMode
+import com.frankie.dev.cardeck.ui.model.Cascade3DSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -16,11 +20,66 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 @Serializable
+data class BackupAppSettings(
+    val themeMode: String = AppThemeMode.DARK.name,
+    val pureBlackBackground: Boolean = false,
+    val dynamicColors: Boolean = false,
+    val accentHex: String = "#14B8A6",
+    val adaptiveAccentContrast: Boolean = true,
+    val recentColors: List<String> = emptyList(),
+    val viewMode: String = CardViewMode.CASCADE.name,
+    val baseTiltDeg: Float = 6f,
+    val depthTiltStepDeg: Float = 3.5f,
+    val cardSpacingDp: Float = 58f,
+    val depthScaleStep: Float = 0.03f,
+    val cameraDistance: Float = 14f
+) {
+    fun toAppearanceSettings(): AppearanceSettings = AppearanceSettings(
+        themeMode = runCatching { AppThemeMode.valueOf(themeMode) }.getOrDefault(AppThemeMode.DARK),
+        pureBlackBackground = pureBlackBackground,
+        dynamicColors = dynamicColors,
+        accentHex = accentHex.ifBlank { "#14B8A6" },
+        adaptiveAccentContrast = adaptiveAccentContrast,
+        recentColors = recentColors.filter { it.startsWith("#") && it.length == 7 }.take(5)
+    )
+
+    fun toCascade3DSettings(): Cascade3DSettings = Cascade3DSettings(
+        viewMode = runCatching { CardViewMode.valueOf(viewMode) }.getOrDefault(CardViewMode.CASCADE),
+        baseTiltDeg = baseTiltDeg.coerceIn(0f, 24f),
+        depthTiltStepDeg = depthTiltStepDeg.coerceIn(0f, 8f),
+        cardSpacingDp = cardSpacingDp.coerceIn(34f, 92f),
+        depthScaleStep = depthScaleStep.coerceIn(0f, 0.06f),
+        cameraDistance = cameraDistance.coerceIn(6f, 24f)
+    )
+
+    companion object {
+        fun from(
+            appearance: AppearanceSettings,
+            cascade: Cascade3DSettings
+        ): BackupAppSettings = BackupAppSettings(
+            themeMode = appearance.themeMode.name,
+            pureBlackBackground = appearance.pureBlackBackground,
+            dynamicColors = appearance.dynamicColors,
+            accentHex = appearance.accentHex,
+            adaptiveAccentContrast = appearance.adaptiveAccentContrast,
+            recentColors = appearance.recentColors.take(5),
+            viewMode = cascade.viewMode.name,
+            baseTiltDeg = cascade.baseTiltDeg,
+            depthTiltStepDeg = cascade.depthTiltStepDeg,
+            cardSpacingDp = cascade.cardSpacingDp,
+            depthScaleStep = cascade.depthScaleStep,
+            cameraDistance = cascade.cameraDistance
+        )
+    }
+}
+
+@Serializable
 data class BackupPayload(
-    val formatVersion: Int = 1,
+    val formatVersion: Int = 2,
     val exportedAt: Long = System.currentTimeMillis(),
     val groups: List<BackupGroup> = emptyList(),
-    val cards: List<BackupCard> = emptyList()
+    val cards: List<BackupCard> = emptyList(),
+    val settings: BackupAppSettings? = null
 )
 
 @Serializable
@@ -45,6 +104,8 @@ data class BackupCard(
     val jobTitle: String = "",
     val company: String = "",
     val phonesJson: String = "[]",
+    val bankAccountsJson: String = "[]",
+    val interbankAccountsJson: String = "[]",
     val emailsJson: String = "[]",
     val websitesJson: String = "[]",
     val socialsJson: String = "[]",
@@ -62,11 +123,14 @@ data class BackupCard(
 data class BackupSummary(
     val groupsCount: Int,
     val cardsCount: Int,
-    val imagesCount: Int
+    val imagesCount: Int,
+    val restoredAppearance: AppearanceSettings? = null,
+    val restoredCascade: Cascade3DSettings? = null
 )
 
 /**
- * Exporta e importa un archivo .zip completo con todos los grupos, tarjetas y fotos (frente/reverso).
+ * Exporta e importa un archivo .zip completo con todos los grupos, tarjetas, fotos (frente/reverso)
+ * y la configuración completa de la aplicación (apariencia, tema, acento y vista 3D).
  */
 class CardeckBackupManager(
     private val context: Context,
@@ -80,7 +144,12 @@ class CardeckBackupManager(
     private val cardsDir: File
         get() = File(context.filesDir, "cards").apply { if (!exists()) mkdirs() }
 
-    suspend fun exportToUri(targetUri: Uri, cards: List<BusinessCardEntity>): BackupSummary =
+    suspend fun exportToUri(
+        targetUri: Uri,
+        cards: List<BusinessCardEntity>,
+        appearance: AppearanceSettings,
+        cascade: Cascade3DSettings
+    ): BackupSummary =
         withContext(Dispatchers.IO) {
             val hasUncategorized = cards.any { CardGroupEntity.UNCATEGORIZED_ID in it.groupIds }
             val groups = dao.getGroupsSnapshot()
@@ -126,6 +195,8 @@ class CardeckBackupManager(
                     jobTitle = card.jobTitle,
                     company = card.company,
                     phonesJson = card.phonesJson,
+                    bankAccountsJson = card.bankAccountsJson,
+                    interbankAccountsJson = card.interbankAccountsJson,
                     emailsJson = card.emailsJson,
                     websitesJson = card.websitesJson,
                     socialsJson = card.socialsJson,
@@ -142,8 +213,10 @@ class CardeckBackupManager(
             }
 
             val payload = BackupPayload(
+                formatVersion = 2,
                 groups = backupGroups,
-                cards = backupCards
+                cards = backupCards,
+                settings = BackupAppSettings.from(appearance, cascade)
             )
             val payloadBytes = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
 
@@ -177,7 +250,7 @@ class CardeckBackupManager(
                 ZipInputStream(input).use { zis ->
                     var entry = zis.nextEntry
                     while (entry != null) {
-                        if (!entry.isDirectory) {
+                        if (!entry.isDirectory && !entry.name.contains("..")) {
                             when {
                                 entry.name == "backup.json" -> {
                                     jsonContent = zis.readBytes().toString(Charsets.UTF_8)
@@ -263,6 +336,8 @@ class CardeckBackupManager(
                         jobTitle = bc.jobTitle,
                         company = bc.company,
                         phonesJson = bc.phonesJson,
+                        bankAccountsJson = bc.bankAccountsJson,
+                        interbankAccountsJson = bc.interbankAccountsJson,
                         emailsJson = bc.emailsJson,
                         websitesJson = bc.websitesJson,
                         socialsJson = bc.socialsJson,
@@ -283,7 +358,9 @@ class CardeckBackupManager(
             BackupSummary(
                 groupsCount = payload.groups.size,
                 cardsCount = importedCards,
-                imagesCount = extractedImages.size
+                imagesCount = extractedImages.size,
+                restoredAppearance = payload.settings?.toAppearanceSettings(),
+                restoredCascade = payload.settings?.toCascade3DSettings()
             )
         }
 }

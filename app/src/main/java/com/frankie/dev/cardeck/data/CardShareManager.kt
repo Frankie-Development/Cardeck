@@ -13,6 +13,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
@@ -25,15 +27,26 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
+ * Metadatos portables de una carpeta compartida (nombre, ícono y color).
+ */
+@Serializable
+data class SharedGroupMeta(
+    val name: String,
+    val iconKey: String = "work",
+    val accentColorHex: String = "#14B8A6"
+)
+
+/**
  * Contenido portable de una tarjeta individual compartida (.cardeck).
- * Incluye todos los campos, imágenes (anverso/reverso) y códigos QR, excluyendo carpetas.
+ * Incluye todos los campos, imágenes (anverso/reverso), códigos QR y la carpeta sugerida de origen.
  */
 @Serializable
 data class SharedCardPayload(
-    val formatVersion: Int = 1,
-    val type: String = "cardeck_card",
+    val formatVersion: Int = 2,
+    val type: String = CardShareManager.TYPE_SINGLE_CARD,
     val cardUid: String = "",
     val exportedAt: Long = System.currentTimeMillis(),
+    val suggestedGroup: SharedGroupMeta? = null,
     val frontImageEntry: String? = null,
     val backImageEntry: String? = null,
     val accentColorHex: String = "#0F766E",
@@ -41,6 +54,8 @@ data class SharedCardPayload(
     val jobTitle: String = "",
     val company: String = "",
     val phones: List<String> = emptyList(),
+    val bankAccounts: List<String> = emptyList(),
+    val interbankAccounts: List<String> = emptyList(),
     val emails: List<String> = emptyList(),
     val websites: List<String> = emptyList(),
     val socials: List<String> = emptyList(),
@@ -65,13 +80,61 @@ data class SharedCardPayload(
             .joinToString(" · ")
 }
 
+@Serializable
+data class SharedCollectionCard(
+    val cardUid: String = "",
+    val groupNames: List<String> = emptyList(),
+    val frontImageEntry: String? = null,
+    val backImageEntry: String? = null,
+    val accentColorHex: String = "#0F766E",
+    val fullName: String = "",
+    val jobTitle: String = "",
+    val company: String = "",
+    val phones: List<String> = emptyList(),
+    val bankAccounts: List<String> = emptyList(),
+    val interbankAccounts: List<String> = emptyList(),
+    val emails: List<String> = emptyList(),
+    val websites: List<String> = emptyList(),
+    val socials: List<String> = emptyList(),
+    val qrCodes: List<String> = emptyList(),
+    val address: String = "",
+    val notes: String = "",
+    val rawFrontText: String = "",
+    val rawBackText: String = ""
+)
+
 /**
- * Exporta una tarjeta individual como:
- * 1) Paquete completo .cardeck (ZIP con card.json + fotos + QRs, sin carpetas)
- * 2) Contacto vCard 3.0 (.vcf) compatible con Contactos de Android/iOS y WhatsApp
- * 3) Texto plano listo para compartir vía Intent.ACTION_SEND
- *
- * También permite importar archivos .cardeck recibidos por WhatsApp, correo o archivos.
+ * Contenido portable de una carpeta específica o del tarjetero completo (.cardeck).
+ */
+@Serializable
+data class SharedCollectionPayload(
+    val formatVersion: Int = 1,
+    val type: String = CardShareManager.TYPE_COLLECTION,
+    val scope: String = CardShareManager.SCOPE_FOLDER,
+    val title: String = "",
+    val exportedAt: Long = System.currentTimeMillis(),
+    val groups: List<SharedGroupMeta> = emptyList(),
+    val cards: List<SharedCollectionCard> = emptyList()
+) {
+    val isFullDeck: Boolean
+        get() = scope.equals(CardShareManager.SCOPE_DECK, ignoreCase = true)
+}
+
+sealed interface InspectedCardeckPackage {
+    data class SingleCard(val payload: SharedCardPayload) : InspectedCardeckPackage
+    data class Collection(val payload: SharedCollectionPayload) : InspectedCardeckPackage
+}
+
+data class CollectionImportSummary(
+    val groupsCreated: Int,
+    val cardsImported: Int,
+    val cardsUpdated: Int,
+    val firstCardId: Long? = null
+)
+
+/**
+ * Exporta e importa paquetes .cardeck (tarjeta individual con carpeta sugerida,
+ * carpeta completa o tarjetero completo), contactos vCard 3.0 (.vcf) y texto plano.
  */
 class CardShareManager(
     private val context: Context,
@@ -94,6 +157,18 @@ class CardShareManager(
             val fileName = "${sanitizeFileName(card.displayTitle)}.cardeck"
             val outFile = File(shareDir, fileName)
 
+            val groups = dao.getGroupsSnapshot()
+            val primaryGroup = card.groupIds
+                .filter { it != CardGroupEntity.UNCATEGORIZED_ID }
+                .firstNotNullOfOrNull { gid -> groups.firstOrNull { it.id == gid && !it.isUncategorized } }
+            val suggestedGroup = primaryGroup?.let {
+                SharedGroupMeta(
+                    name = it.name,
+                    iconKey = it.iconKey,
+                    accentColorHex = it.accentColorHex
+                )
+            }
+
             val imageFiles = linkedMapOf<String, File>()
             val frontEntry = card.frontImagePath?.let { path ->
                 val f = File(path)
@@ -115,6 +190,7 @@ class CardShareManager(
             val resolvedCardUid = card.cardUid.ifBlank { CardUidGenerator.generate(card.phones) }
             val payload = SharedCardPayload(
                 cardUid = resolvedCardUid,
+                suggestedGroup = suggestedGroup,
                 frontImageEntry = frontEntry,
                 backImageEntry = backEntry,
                 accentColorHex = card.accentColorHex,
@@ -122,6 +198,8 @@ class CardShareManager(
                 jobTitle = card.jobTitle,
                 company = card.company,
                 phones = card.phones,
+                bankAccounts = card.bankAccounts,
+                interbankAccounts = card.interbankAccounts,
                 emails = card.emails,
                 websites = card.websites,
                 socials = card.socials,
@@ -132,46 +210,182 @@ class CardShareManager(
                 rawBackText = card.rawBackText
             )
             val jsonBytes = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
-
-            FileOutputStream(outFile).use { fos ->
-                ZipOutputStream(fos).use { zos ->
-                    zos.putNextEntry(ZipEntry(CARD_JSON_ENTRY))
-                    zos.write(jsonBytes)
-                    zos.closeEntry()
-
-                    imageFiles.forEach { (entryName, file) ->
-                        zos.putNextEntry(ZipEntry(entryName))
-                        FileInputStream(file).use { fis -> fis.copyTo(zos) }
-                        zos.closeEntry()
-                    }
-                }
-            }
+            writeZipPackage(outFile, jsonBytes, imageFiles)
             outFile
         }
+
+    suspend fun exportFolderPackageToFile(
+        group: CardGroupEntity,
+        cards: List<BusinessCardEntity>
+    ): File = withContext(Dispatchers.IO) {
+        pruneOldSharedFiles()
+        val fileName = "${sanitizeFileName("carpeta_${group.name}")}.cardeck"
+        val outFile = File(shareDir, fileName)
+        val groupMeta = SharedGroupMeta(
+            name = group.name,
+            iconKey = group.iconKey,
+            accentColorHex = group.accentColorHex
+        )
+
+        val imageFiles = linkedMapOf<String, File>()
+        val packedCards = cards.mapIndexed { idx, card ->
+            val frontEntry = card.frontImagePath?.let { path ->
+                val f = File(path)
+                if (f.exists()) {
+                    val entry = "images/card_${idx}_front.jpg"
+                    imageFiles[entry] = f
+                    entry
+                } else null
+            }
+            val backEntry = card.backImagePath?.let { path ->
+                val f = File(path)
+                if (f.exists()) {
+                    val entry = "images/card_${idx}_back.jpg"
+                    imageFiles[entry] = f
+                    entry
+                } else null
+            }
+            SharedCollectionCard(
+                cardUid = card.cardUid.ifBlank { CardUidGenerator.generate(card.phones) },
+                groupNames = listOf(group.name),
+                frontImageEntry = frontEntry,
+                backImageEntry = backEntry,
+                accentColorHex = card.accentColorHex,
+                fullName = card.fullName,
+                jobTitle = card.jobTitle,
+                company = card.company,
+                phones = card.phones,
+                bankAccounts = card.bankAccounts,
+                interbankAccounts = card.interbankAccounts,
+                emails = card.emails,
+                websites = card.websites,
+                socials = card.socials,
+                qrCodes = card.qrCodes,
+                address = card.address,
+                notes = card.notes,
+                rawFrontText = card.rawFrontText,
+                rawBackText = card.rawBackText
+            )
+        }
+
+        val payload = SharedCollectionPayload(
+            scope = SCOPE_FOLDER,
+            title = group.name,
+            groups = listOf(groupMeta),
+            cards = packedCards
+        )
+        val jsonBytes = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
+        writeZipPackage(outFile, jsonBytes, imageFiles)
+        outFile
+    }
+
+    suspend fun exportDeckPackageToFile(
+        groups: List<CardGroupEntity>,
+        cards: List<BusinessCardEntity>
+    ): File = withContext(Dispatchers.IO) {
+        pruneOldSharedFiles()
+        val fileName = "tarjetero_cardeck.cardeck"
+        val outFile = File(shareDir, fileName)
+
+        val normalGroups = groups.filterNot { it.isUncategorized }
+        val groupNameById = normalGroups.associate { it.id to it.name }
+        val packedGroups = normalGroups.map {
+            SharedGroupMeta(
+                name = it.name,
+                iconKey = it.iconKey,
+                accentColorHex = it.accentColorHex
+            )
+        }
+
+        val imageFiles = linkedMapOf<String, File>()
+        val packedCards = cards.mapIndexed { idx, card ->
+            val frontEntry = card.frontImagePath?.let { path ->
+                val f = File(path)
+                if (f.exists()) {
+                    val entry = "images/card_${idx}_front.jpg"
+                    imageFiles[entry] = f
+                    entry
+                } else null
+            }
+            val backEntry = card.backImagePath?.let { path ->
+                val f = File(path)
+                if (f.exists()) {
+                    val entry = "images/card_${idx}_back.jpg"
+                    imageFiles[entry] = f
+                    entry
+                } else null
+            }
+            val cardGroupNames = card.groupIds.mapNotNull { groupNameById[it] }.distinct()
+            SharedCollectionCard(
+                cardUid = card.cardUid.ifBlank { CardUidGenerator.generate(card.phones) },
+                groupNames = cardGroupNames,
+                frontImageEntry = frontEntry,
+                backImageEntry = backEntry,
+                accentColorHex = card.accentColorHex,
+                fullName = card.fullName,
+                jobTitle = card.jobTitle,
+                company = card.company,
+                phones = card.phones,
+                bankAccounts = card.bankAccounts,
+                interbankAccounts = card.interbankAccounts,
+                emails = card.emails,
+                websites = card.websites,
+                socials = card.socials,
+                qrCodes = card.qrCodes,
+                address = card.address,
+                notes = card.notes,
+                rawFrontText = card.rawFrontText,
+                rawBackText = card.rawBackText
+            )
+        }
+
+        val payload = SharedCollectionPayload(
+            scope = SCOPE_DECK,
+            title = "Tarjetero Cardeck",
+            groups = packedGroups,
+            cards = packedCards
+        )
+        val jsonBytes = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
+        writeZipPackage(outFile, jsonBytes, imageFiles)
+        outFile
+    }
 
     suspend fun createCardPackageShareIntent(card: BusinessCardEntity): Intent =
         withContext(Dispatchers.IO) {
             val outFile = exportCardPackageToFile(card)
-            val fileName = outFile.name
-
-            val uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                outFile
+            buildFileShareIntent(
+                outFile = outFile,
+                subject = "Tarjeta Cardeck: ${card.displayTitle}",
+                text = "Tarjeta compartida desde Cardeck: ${card.displayTitle}",
+                chooserTitle = "Compartir tarjeta (.cardeck)"
             )
-            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "application/octet-stream"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "Tarjeta Cardeck: ${card.displayTitle}")
-                putExtra(
-                    Intent.EXTRA_TEXT,
-                    "Tarjeta compartida desde Cardeck: ${card.displayTitle}"
-                )
-                clipData = ClipData.newUri(context.contentResolver, fileName, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            Intent.createChooser(sendIntent, "Compartir tarjeta (.cardeck)")
         }
+
+    suspend fun createFolderPackageShareIntent(
+        group: CardGroupEntity,
+        cards: List<BusinessCardEntity>
+    ): Intent = withContext(Dispatchers.IO) {
+        val outFile = exportFolderPackageToFile(group, cards)
+        buildFileShareIntent(
+            outFile = outFile,
+            subject = "Carpeta Cardeck: ${group.name}",
+            text = "Carpeta \"${group.name}\" (${cards.size} tarjetas) compartida desde Cardeck",
+            chooserTitle = "Compartir carpeta (.cardeck)"
+        )
+    }
+
+    suspend fun createDeckPackageShareIntent(
+        groups: List<CardGroupEntity>,
+        cards: List<BusinessCardEntity>
+    ): Intent = withContext(Dispatchers.IO) {
+        val outFile = exportDeckPackageToFile(groups, cards)
+        buildFileShareIntent(
+            outFile = outFile,
+            subject = "Tarjetero Cardeck (${cards.size} tarjetas)",
+            text = "Tarjetero completo compartido desde Cardeck (${cards.size} tarjetas)",
+            chooserTitle = "Compartir tarjetero (.cardeck)"
+        )
+    }
 
     suspend fun createVCardShareIntent(card: BusinessCardEntity): Intent =
         withContext(Dispatchers.IO) {
@@ -211,7 +425,7 @@ class CardShareManager(
         return Intent.createChooser(sendIntent, "Compartir como texto")
     }
 
-    suspend fun inspectSharedCard(sourceUri: Uri): SharedCardPayload =
+    suspend fun inspectPackage(sourceUri: Uri): InspectedCardeckPackage =
         withContext(Dispatchers.IO) {
             var cardJson: String? = null
             context.contentResolver.openInputStream(sourceUri)?.use { input ->
@@ -228,11 +442,39 @@ class CardShareManager(
                         entry = zis.nextEntry
                     }
                 }
-            } ?: error("No se pudo abrir el archivo de tarjeta")
+            } ?: error("No se pudo abrir el archivo .cardeck")
 
-            val rawJson = cardJson ?: error("El archivo no es una tarjeta válida de Cardeck (falta card.json)")
-            json.decodeFromString<SharedCardPayload>(rawJson)
+            val rawJson = cardJson ?: error("El archivo no es un paquete válido de Cardeck (falta card.json)")
+            val rootType = runCatching {
+                json.parseToJsonElement(rawJson).jsonObject["type"]?.jsonPrimitive?.content
+            }.getOrNull()
+
+            if (rootType == TYPE_COLLECTION) {
+                InspectedCardeckPackage.Collection(json.decodeFromString<SharedCollectionPayload>(rawJson))
+            } else {
+                InspectedCardeckPackage.SingleCard(json.decodeFromString<SharedCardPayload>(rawJson))
+            }
         }
+
+    suspend fun importSharedCardCreatingGroup(
+        sourceUri: Uri,
+        groupMeta: SharedGroupMeta
+    ): BusinessCardEntity = withContext(Dispatchers.IO) {
+        val existingGroups = dao.getGroupsSnapshot().filterNot { it.isUncategorized }
+        val existing = existingGroups.firstOrNull { it.name.equals(groupMeta.name.trim(), ignoreCase = true) }
+        val targetGroupId = existing?.id ?: run {
+            val nextOrder = (existingGroups.maxOfOrNull { it.sortOrder } ?: -1) + 1
+            dao.insertGroup(
+                CardGroupEntity(
+                    name = groupMeta.name.trim().ifBlank { "Compartidas" },
+                    iconKey = groupMeta.iconKey.ifBlank { "work" },
+                    accentColorHex = groupMeta.accentColorHex.ifBlank { "#14B8A6" },
+                    sortOrder = nextOrder
+                )
+            )
+        }
+        importSharedCardFromUri(sourceUri, targetGroupId)
+    }
 
     suspend fun importSharedCardFromUri(
         sourceUri: Uri,
@@ -242,28 +484,7 @@ class CardShareManager(
         val extractedImages = mutableMapOf<String, File>()
 
         try {
-            context.contentResolver.openInputStream(sourceUri)?.use { input ->
-                ZipInputStream(input).use { zis ->
-                    var entry = zis.nextEntry
-                    while (entry != null) {
-                        val safeName = entry.name
-                        if (!entry.isDirectory && !safeName.contains("..")) {
-                            when {
-                                safeName == CARD_JSON_ENTRY -> {
-                                    cardJson = zis.readBytes().toString(Charsets.UTF_8)
-                                }
-                                safeName.startsWith("images/") -> {
-                                    val destFile = File(cardsDir, "card_${UUID.randomUUID()}.jpg")
-                                    FileOutputStream(destFile).use { fos -> zis.copyTo(fos) }
-                                    extractedImages[safeName] = destFile
-                                }
-                            }
-                        }
-                        zis.closeEntry()
-                        entry = zis.nextEntry
-                    }
-                }
-            } ?: error("No se pudo abrir el archivo de tarjeta")
+            extractPackageEntries(sourceUri, extractedImages) { cardJson = it }
 
             val rawJson = cardJson ?: error("El archivo no es una tarjeta válida de Cardeck (falta card.json)")
             val payload = json.decodeFromString<SharedCardPayload>(rawJson)
@@ -291,6 +512,8 @@ class CardShareManager(
                 jobTitle = payload.jobTitle.trim(),
                 company = payload.company.trim(),
                 phonesJson = BusinessCardEntity.encodeStringList(payload.phones),
+                bankAccountsJson = BusinessCardEntity.encodeStringList(payload.bankAccounts),
+                interbankAccountsJson = BusinessCardEntity.encodeStringList(payload.interbankAccounts),
                 emailsJson = BusinessCardEntity.encodeStringList(payload.emails),
                 websitesJson = BusinessCardEntity.encodeStringList(payload.websites),
                 socialsJson = BusinessCardEntity.encodeStringList(payload.socials),
@@ -307,7 +530,6 @@ class CardShareManager(
             val insertedId = dao.insertCard(newCard)
             newCard.copy(id = insertedId)
         } catch (e: Exception) {
-            // Limpiar imágenes extraídas si falla la lectura o inserción
             extractedImages.values.forEach { file -> runCatching { file.delete() } }
             throw e
         }
@@ -321,28 +543,7 @@ class CardShareManager(
         val extractedImages = mutableMapOf<String, File>()
 
         try {
-            context.contentResolver.openInputStream(sourceUri)?.use { input ->
-                ZipInputStream(input).use { zis ->
-                    var entry = zis.nextEntry
-                    while (entry != null) {
-                        val safeName = entry.name
-                        if (!entry.isDirectory && !safeName.contains("..")) {
-                            when {
-                                safeName == CARD_JSON_ENTRY -> {
-                                    cardJson = zis.readBytes().toString(Charsets.UTF_8)
-                                }
-                                safeName.startsWith("images/") -> {
-                                    val destFile = File(cardsDir, "card_${UUID.randomUUID()}.jpg")
-                                    FileOutputStream(destFile).use { fos -> zis.copyTo(fos) }
-                                    extractedImages[safeName] = destFile
-                                }
-                            }
-                        }
-                        zis.closeEntry()
-                        entry = zis.nextEntry
-                    }
-                }
-            } ?: error("No se pudo abrir el archivo de tarjeta")
+            extractPackageEntries(sourceUri, extractedImages) { cardJson = it }
 
             val rawJson = cardJson ?: error("El archivo no es una tarjeta válida de Cardeck (falta card.json)")
             val payload = json.decodeFromString<SharedCardPayload>(rawJson)
@@ -367,6 +568,8 @@ class CardShareManager(
                 jobTitle = payload.jobTitle.trim().ifBlank { existingCard.jobTitle },
                 company = payload.company.trim().ifBlank { existingCard.company },
                 phonesJson = BusinessCardEntity.encodeStringList(resolvedPhones),
+                bankAccountsJson = BusinessCardEntity.encodeStringList(payload.bankAccounts.ifEmpty { existingCard.bankAccounts }),
+                interbankAccountsJson = BusinessCardEntity.encodeStringList(payload.interbankAccounts.ifEmpty { existingCard.interbankAccounts }),
                 emailsJson = BusinessCardEntity.encodeStringList(payload.emails.ifEmpty { existingCard.emails }),
                 websitesJson = BusinessCardEntity.encodeStringList(payload.websites.ifEmpty { existingCard.websites }),
                 socialsJson = BusinessCardEntity.encodeStringList(payload.socials.ifEmpty { existingCard.socials }),
@@ -392,6 +595,256 @@ class CardShareManager(
             extractedImages.values.forEach { file -> runCatching { file.delete() } }
             throw e
         }
+    }
+
+    suspend fun importCollectionFromUri(
+        sourceUri: Uri,
+        updateMatchingCards: Boolean
+    ): CollectionImportSummary = withContext(Dispatchers.IO) {
+        var cardJson: String? = null
+        val extractedImages = mutableMapOf<String, File>()
+
+        try {
+            extractPackageEntries(sourceUri, extractedImages) { cardJson = it }
+
+            val rawJson = cardJson ?: error("El archivo no es un paquete válido de Cardeck (falta card.json)")
+            val payload = json.decodeFromString<SharedCollectionPayload>(rawJson)
+
+            val existingGroups = dao.getGroupsSnapshot().filterNot { it.isUncategorized }.toMutableList()
+            val groupIdByName = mutableMapOf<String, Long>()
+            existingGroups.forEach { groupIdByName[it.name.trim().lowercase()] = it.id }
+
+            var groupsCreated = 0
+            var nextSortOrder = (existingGroups.maxOfOrNull { it.sortOrder } ?: -1) + 1
+            for (meta in payload.groups) {
+                val cleanName = meta.name.trim()
+                if (cleanName.isEmpty()) continue
+                val key = cleanName.lowercase()
+                if (key !in groupIdByName) {
+                    val insertedId = dao.insertGroup(
+                        CardGroupEntity(
+                            name = cleanName,
+                            iconKey = meta.iconKey.ifBlank { "work" },
+                            accentColorHex = meta.accentColorHex.ifBlank { "#14B8A6" },
+                            sortOrder = nextSortOrder++
+                        )
+                    )
+                    groupIdByName[key] = insertedId
+                    groupsCreated++
+                }
+            }
+
+            val defaultGroupId = payload.groups.firstOrNull()?.name?.trim()?.lowercase()?.let { groupIdByName[it] }
+                ?: CardGroupEntity.UNCATEGORIZED_ID
+            val existingCards = dao.getAllCardsSnapshot().toMutableList()
+            val usedImageFiles = mutableSetOf<String>()
+            var cardsImported = 0
+            var cardsUpdated = 0
+            var firstCardId: Long? = null
+
+            for (item in payload.cards) {
+                val resolvedGroupIds = item.groupNames
+                    .mapNotNull { groupIdByName[it.trim().lowercase()] }
+                    .distinct()
+                    .ifEmpty { listOf(defaultGroupId) }
+                if (CardGroupEntity.UNCATEGORIZED_ID in resolvedGroupIds) {
+                    dao.insertGroupIfAbsent(CardGroupEntity.uncategorized())
+                }
+
+                val newFrontFile = item.frontImageEntry?.let { extractedImages[it] }
+                val newBackFile = item.backImageEntry?.let { extractedImages[it] }
+                val newFrontPath = newFrontFile?.absolutePath
+                val newBackPath = newBackFile?.absolutePath
+
+                val matched = if (updateMatchingCards) {
+                    CardUidGenerator.findMatchingCard(
+                        incomingUid = item.cardUid,
+                        incomingPhones = item.phones,
+                        existingCards = existingCards
+                    )
+                } else {
+                    null
+                }
+
+                if (matched != null) {
+                    val mergedPhones = item.phones.ifEmpty { matched.phones }
+                    val resolvedUid = CardUidGenerator.generate(
+                        phones = mergedPhones,
+                        existingUid = item.cardUid.ifBlank { matched.cardUid }
+                    )
+                    val mergedGroupIds = (matched.groupIds.filter { it != CardGroupEntity.UNCATEGORIZED_ID } +
+                        resolvedGroupIds.filter { it != CardGroupEntity.UNCATEGORIZED_ID })
+                        .distinct()
+                        .ifEmpty { resolvedGroupIds }
+
+                    val updated = matched.copy(
+                        cardUid = resolvedUid,
+                        groupId = mergedGroupIds.first(),
+                        groupIdsJson = BusinessCardEntity.encodeLongList(mergedGroupIds),
+                        frontImagePath = newFrontPath ?: matched.frontImagePath,
+                        backImagePath = newBackPath ?: matched.backImagePath,
+                        accentColorHex = item.accentColorHex.ifBlank { matched.accentColorHex },
+                        fullName = item.fullName.trim().ifBlank { matched.fullName },
+                        jobTitle = item.jobTitle.trim().ifBlank { matched.jobTitle },
+                        company = item.company.trim().ifBlank { matched.company },
+                        phonesJson = BusinessCardEntity.encodeStringList(mergedPhones),
+                        bankAccountsJson = BusinessCardEntity.encodeStringList(item.bankAccounts.ifEmpty { matched.bankAccounts }),
+                        interbankAccountsJson = BusinessCardEntity.encodeStringList(item.interbankAccounts.ifEmpty { matched.interbankAccounts }),
+                        emailsJson = BusinessCardEntity.encodeStringList(item.emails.ifEmpty { matched.emails }),
+                        websitesJson = BusinessCardEntity.encodeStringList(item.websites.ifEmpty { matched.websites }),
+                        socialsJson = BusinessCardEntity.encodeStringList(item.socials.ifEmpty { matched.socials }),
+                        qrCodesJson = BusinessCardEntity.encodeStringList(item.qrCodes.ifEmpty { matched.qrCodes }),
+                        address = item.address.trim().ifBlank { matched.address },
+                        notes = item.notes.trim().ifBlank { matched.notes },
+                        rawFrontText = item.rawFrontText.ifBlank { matched.rawFrontText },
+                        rawBackText = item.rawBackText.ifBlank { matched.rawBackText },
+                        updatedAt = System.currentTimeMillis()
+                    )
+                    dao.updateCard(updated)
+                    if (newFrontPath != null) {
+                        usedImageFiles += newFrontPath
+                        if (!matched.frontImagePath.isNullOrBlank() && matched.frontImagePath != newFrontPath) {
+                            runCatching { File(matched.frontImagePath).delete() }
+                        }
+                    }
+                    if (newBackPath != null) {
+                        usedImageFiles += newBackPath
+                        if (!matched.backImagePath.isNullOrBlank() && matched.backImagePath != newBackPath) {
+                            runCatching { File(matched.backImagePath).delete() }
+                        }
+                    }
+                    val idxInCache = existingCards.indexOfFirst { it.id == matched.id }
+                    if (idxInCache >= 0) existingCards[idxInCache] = updated
+                    if (firstCardId == null) firstCardId = updated.id
+                    cardsUpdated++
+                } else {
+                    val now = System.currentTimeMillis()
+                    val resolvedUid = CardUidGenerator.generate(
+                        phones = item.phones,
+                        existingUid = item.cardUid
+                    )
+                    val inserted = BusinessCardEntity(
+                        cardUid = resolvedUid,
+                        groupId = resolvedGroupIds.first(),
+                        groupIdsJson = BusinessCardEntity.encodeLongList(resolvedGroupIds),
+                        frontImagePath = newFrontPath,
+                        backImagePath = newBackPath,
+                        accentColorHex = item.accentColorHex,
+                        fullName = item.fullName.trim(),
+                        jobTitle = item.jobTitle.trim(),
+                        company = item.company.trim(),
+                        phonesJson = BusinessCardEntity.encodeStringList(item.phones),
+                        bankAccountsJson = BusinessCardEntity.encodeStringList(item.bankAccounts),
+                        interbankAccountsJson = BusinessCardEntity.encodeStringList(item.interbankAccounts),
+                        emailsJson = BusinessCardEntity.encodeStringList(item.emails),
+                        websitesJson = BusinessCardEntity.encodeStringList(item.websites),
+                        socialsJson = BusinessCardEntity.encodeStringList(item.socials),
+                        qrCodesJson = BusinessCardEntity.encodeStringList(item.qrCodes),
+                        address = item.address.trim(),
+                        notes = item.notes.trim(),
+                        rawFrontText = item.rawFrontText,
+                        rawBackText = item.rawBackText,
+                        isFavorite = false,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                    val newId = dao.insertCard(inserted)
+                    if (newFrontPath != null) usedImageFiles += newFrontPath
+                    if (newBackPath != null) usedImageFiles += newBackPath
+                    existingCards += inserted.copy(id = newId)
+                    if (firstCardId == null) firstCardId = newId
+                    cardsImported++
+                }
+            }
+
+            // Limpiar imágenes que no se hayan usado
+            extractedImages.values.forEach { file ->
+                if (file.absolutePath !in usedImageFiles) {
+                    runCatching { file.delete() }
+                }
+            }
+
+            CollectionImportSummary(
+                groupsCreated = groupsCreated,
+                cardsImported = cardsImported,
+                cardsUpdated = cardsUpdated,
+                firstCardId = firstCardId
+            )
+        } catch (e: Exception) {
+            extractedImages.values.forEach { file -> runCatching { file.delete() } }
+            throw e
+        }
+    }
+
+    private fun writeZipPackage(
+        outFile: File,
+        jsonBytes: ByteArray,
+        imageFiles: Map<String, File>
+    ) {
+        FileOutputStream(outFile).use { fos ->
+            ZipOutputStream(fos).use { zos ->
+                zos.putNextEntry(ZipEntry(CARD_JSON_ENTRY))
+                zos.write(jsonBytes)
+                zos.closeEntry()
+
+                imageFiles.forEach { (entryName, file) ->
+                    zos.putNextEntry(ZipEntry(entryName))
+                    FileInputStream(file).use { fis -> fis.copyTo(zos) }
+                    zos.closeEntry()
+                }
+            }
+        }
+    }
+
+    private fun extractPackageEntries(
+        sourceUri: Uri,
+        extractedImages: MutableMap<String, File>,
+        onCardJson: (String) -> Unit
+    ) {
+        context.contentResolver.openInputStream(sourceUri)?.use { input ->
+            ZipInputStream(input).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    val safeName = entry.name
+                    if (!entry.isDirectory && !safeName.contains("..")) {
+                        when {
+                            safeName == CARD_JSON_ENTRY -> {
+                                onCardJson(zis.readBytes().toString(Charsets.UTF_8))
+                            }
+                            safeName.startsWith("images/") -> {
+                                val destFile = File(cardsDir, "card_${UUID.randomUUID()}.jpg")
+                                FileOutputStream(destFile).use { fos -> zis.copyTo(fos) }
+                                extractedImages[safeName] = destFile
+                            }
+                        }
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+        } ?: error("No se pudo abrir el archivo .cardeck")
+    }
+
+    private fun buildFileShareIntent(
+        outFile: File,
+        subject: String,
+        text: String,
+        chooserTitle: String
+    ): Intent {
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            outFile
+        )
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/octet-stream"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, text)
+            clipData = ClipData.newUri(context.contentResolver, outFile.name, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return Intent.createChooser(sendIntent, chooserTitle)
     }
 
     private fun buildVCardContent(card: BusinessCardEntity): String {
@@ -433,6 +886,12 @@ class CardShareManager(
 
         val noteSections = buildList {
             if (card.notes.isNotBlank()) add(card.notes.trim())
+            if (card.bankAccounts.isNotEmpty()) {
+                add("Cuentas bancarias:\n" + card.bankAccounts.joinToString("\n"))
+            }
+            if (card.interbankAccounts.isNotEmpty()) {
+                add("Cuentas interbancarias (CCI):\n" + card.interbankAccounts.joinToString("\n"))
+            }
             if (card.socials.isNotEmpty()) {
                 add("Redes sociales:\n" + card.socials.joinToString("\n"))
             }
@@ -535,5 +994,9 @@ class CardShareManager(
 
     companion object {
         const val CARD_JSON_ENTRY = "card.json"
+        const val TYPE_SINGLE_CARD = "cardeck_card"
+        const val TYPE_COLLECTION = "cardeck_collection"
+        const val SCOPE_FOLDER = "folder"
+        const val SCOPE_DECK = "deck"
     }
 }

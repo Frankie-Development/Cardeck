@@ -21,6 +21,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -93,13 +94,15 @@ fun CardeckTheme(
     }
 
     val context = LocalContext.current
+    val isOledSupported = remember(context) { DisplayCapabilitiesHelper.isOledDisplayLikely(context) }
+    val effectivePureBlack = appearance.pureBlackBackground && isOledSupported
     val isDynamicAvailable = appearance.dynamicColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val dynamicScheme = if (isDynamicAvailable) {
         if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else null
 
     val contrastReferenceSurface = when {
-        darkTheme && appearance.pureBlackBackground -> Color(0xFF0E0E0E)
+        darkTheme && effectivePureBlack -> Color(0xFF0E0E0E)
         darkTheme -> SurfaceCardDark
         else -> SurfaceCardLight
     }
@@ -138,7 +141,7 @@ fun CardeckTheme(
     val softTintBase = if (lowSurfaceContrast) activeAccentOutline else activeAccent
     val activeAccentSoft = if (darkTheme) {
         lerp(
-            if (appearance.pureBlackBackground) Color(0xFF141414) else SurfaceElevatedDark,
+            if (effectivePureBlack) Color(0xFF141414) else SurfaceElevatedDark,
             softTintBase,
             0.26f
         )
@@ -150,13 +153,13 @@ fun CardeckTheme(
     val customColors = when {
         dynamicScheme != null -> {
             if (darkTheme) {
-                val dynCanvas = if (appearance.pureBlackBackground) Color.Black else dynamicScheme.background
-                val dynCard = if (appearance.pureBlackBackground) {
+                val dynCanvas = if (effectivePureBlack) Color.Black else dynamicScheme.background
+                val dynCard = if (effectivePureBlack) {
                     lerp(Color(0xFF0C0C0E), activeAccent, 0.04f)
                 } else {
                     dynamicScheme.surfaceContainer
                 }
-                val dynElevated = if (appearance.pureBlackBackground) {
+                val dynElevated = if (effectivePureBlack) {
                     lerp(Color(0xFF151518), activeAccent, 0.08f)
                 } else {
                     dynamicScheme.surfaceContainerHigh
@@ -203,17 +206,17 @@ fun CardeckTheme(
             }
         }
         darkTheme -> {
-            val tintedCanvas = if (appearance.pureBlackBackground) {
+            val tintedCanvas = if (effectivePureBlack) {
                 Color.Black
             } else {
                 lerp(CanvasDark, softTintBase, 0.03f)
             }
-            val tintedCard = if (appearance.pureBlackBackground) {
+            val tintedCard = if (effectivePureBlack) {
                 lerp(Color(0xFF0E0E10), softTintBase, 0.05f)
             } else {
                 lerp(SurfaceCardDark, softTintBase, 0.07f)
             }
-            val tintedElevated = if (appearance.pureBlackBackground) {
+            val tintedElevated = if (effectivePureBlack) {
                 lerp(Color(0xFF17171A), softTintBase, 0.09f)
             } else {
                 lerp(SurfaceElevatedDark, softTintBase, 0.12f)
@@ -270,7 +273,7 @@ fun CardeckTheme(
 
     val colorScheme = when {
         dynamicScheme != null -> {
-            if (darkTheme && appearance.pureBlackBackground) {
+            if (darkTheme && effectivePureBlack) {
                 dynamicScheme.copy(
                     background = Color.Black,
                     surface = customColors.surfaceCard,
@@ -416,8 +419,8 @@ object CardeckColors {
 
     @Composable
     fun outlinedTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = current.surfaceElevated,
-        unfocusedContainerColor = current.surfaceElevated,
+        focusedContainerColor = Color.Transparent,
+        unfocusedContainerColor = Color.Transparent,
         focusedTextColor = current.textPrimary,
         unfocusedTextColor = current.textPrimary,
         focusedBorderColor = current.accentContent,

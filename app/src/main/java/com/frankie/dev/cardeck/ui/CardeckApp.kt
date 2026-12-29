@@ -37,6 +37,7 @@ import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
@@ -44,11 +45,8 @@ import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -74,6 +72,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -92,9 +91,11 @@ import com.frankie.dev.cardeck.ui.components.CardCascade3D
 import com.frankie.dev.cardeck.ui.components.CardTransferDialog
 import com.frankie.dev.cardeck.ui.components.FocusedCardOverlay
 import com.frankie.dev.cardeck.ui.components.GroupEditorDialog
+import com.frankie.dev.cardeck.ui.components.PendingPackageImportDialog
 import com.frankie.dev.cardeck.ui.components.PerspectiveSettingsSheet
 import com.frankie.dev.cardeck.ui.components.ReorderGroupsDialog
 import com.frankie.dev.cardeck.ui.components.SettingsScreen
+import com.frankie.dev.cardeck.ui.components.SharePackageModeDialog
 import com.frankie.dev.cardeck.ui.components.UpdateAvailableDialog
 import com.frankie.dev.cardeck.ui.components.viewModeIcon
 import com.frankie.dev.cardeck.ui.model.CardViewMode
@@ -120,7 +121,7 @@ private enum class ScanTarget {
 @Composable
 fun CardeckApp(viewModel: CardeckViewModel) {
     val state by viewModel.uiState.collectAsState()
-    val pendingCardImport by viewModel.pendingCardImport.collectAsState()
+    val pendingPackageImport by viewModel.pendingPackageImport.collectAsState()
     val transferState by viewModel.transferState.collectAsState()
     val updateState by AppUpdateManager.state.collectAsState()
     val context = LocalContext.current
@@ -135,6 +136,8 @@ fun CardeckApp(viewModel: CardeckViewModel) {
     var showCreateGroupDialog by remember { mutableStateOf(false) }
     var showReorderGroupsDialog by remember { mutableStateOf(false) }
     var editingGroup by remember { mutableStateOf<CardGroupEntity?>(null) }
+    var sharingFolderGroup by remember { mutableStateOf<CardGroupEntity?>(null) }
+    var showShareDeckDialog by remember { mutableStateOf(false) }
     var editingCardId by remember { mutableStateOf<Long?>(null) }
     var deletingCard by remember { mutableStateOf<BusinessCardEntity?>(null) }
 
@@ -552,6 +555,9 @@ fun CardeckApp(viewModel: CardeckViewModel) {
                                 singleLine = true,
                                 textStyle = MaterialTheme.typography.bodyMedium,
                                 shape = RoundedCornerShape(14.dp),
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Sentences
+                                ),
                                 colors = CardeckColors.outlinedTextFieldColors(),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -815,6 +821,13 @@ fun CardeckApp(viewModel: CardeckViewModel) {
                         onImportCardClick = {
                             importCardLauncher.launch(arrayOf("*/*"))
                         },
+                        onShareDeckClick = {
+                            if (state.allCards.isEmpty()) {
+                                viewModel.showMessage("No hay tarjetas en el tarjetero para compartir")
+                            } else {
+                                showShareDeckDialog = true
+                            }
+                        },
                         onCheckUpdatesClick = {
                             scope.launch {
                                 val res = AppUpdateManager.checkForUpdates(
@@ -1028,10 +1041,52 @@ fun CardeckApp(viewModel: CardeckViewModel) {
                     viewModel.updateGroup(group, name, iconKey, colorHex)
                     editingGroup = null
                 },
+                onShare = {
+                    val count = state.cardsByGroup[group.id]?.size ?: 0
+                    editingGroup = null
+                    if (count == 0) {
+                        viewModel.showMessage("La carpeta \"${group.name}\" no tiene tarjetas para compartir")
+                    } else {
+                        sharingFolderGroup = group
+                    }
+                },
                 onDelete = {
                     viewModel.deleteGroup(group)
                     editingGroup = null
                 }
+            )
+        }
+
+        sharingFolderGroup?.let { group ->
+            val count = state.cardsByGroup[group.id]?.size ?: 0
+            SharePackageModeDialog(
+                title = "Compartir carpeta",
+                subtitle = "${group.name} · $count tarjeta(s)",
+                onShareNearby = {
+                    sharingFolderGroup = null
+                    viewModel.startNearbySendFolder(group)
+                },
+                onShareFile = {
+                    sharingFolderGroup = null
+                    viewModel.shareFolderPackage(group) { launchShareChooser(it) }
+                },
+                onDismiss = { sharingFolderGroup = null }
+            )
+        }
+
+        if (showShareDeckDialog) {
+            SharePackageModeDialog(
+                title = "Compartir tarjetero completo",
+                subtitle = "${state.allCards.size} tarjeta(s) · ${state.normalGroups.size} carpeta(s)",
+                onShareNearby = {
+                    showShareDeckDialog = false
+                    viewModel.startNearbySendDeck()
+                },
+                onShareFile = {
+                    showShareDeckDialog = false
+                    viewModel.shareDeckPackage { launchShareChooser(it) }
+                },
+                onDismiss = { showShareDeckDialog = false }
             )
         }
 
@@ -1055,174 +1110,31 @@ fun CardeckApp(viewModel: CardeckViewModel) {
             )
         }
 
-        pendingCardImport?.let { pending ->
-            val matching = pending.matchingCard
-            if (matching != null && !pending.forceCreateNew) {
-                AlertDialog(
-                    onDismissRequest = { viewModel.dismissImportCard() },
-                    containerColor = colors.surfaceCard,
-                    titleContentColor = colors.textPrimary,
-                    textContentColor = colors.textPrimary,
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Update,
-                            contentDescription = null,
-                            tint = colors.accentContent,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    },
-                    title = {
-                        Text(
-                            text = "Tarjeta ya existente",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    },
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                text = "Ya tienes registrada una tarjeta con el mismo ID. ¿Deseas actualizarla con los datos recibidos o guardarla como una tarjeta nueva?",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textMuted
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = colors.surfaceElevated,
-                                border = BorderStroke(1.dp, colors.outlineGhost),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = "En tu tarjetero: ${matching.displayTitle}",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = colors.textPrimary,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    val incomingTitle = pending.payload.displayTitle
-                                    if (!incomingTitle.equals(matching.displayTitle, ignoreCase = true)) {
-                                        Text(
-                                            text = "Recibida: $incomingTitle",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colors.accentContent,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Text(
-                                        text = "ID: ${pending.resolvedUid}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.textMuted
-                                    )
-                                }
-                            }
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Button(
-                                    onClick = {
-                                        showSettingsScreen = false
-                                        viewModel.updateExistingCardFromImport(pending, focusAfterUpdate = true)
-                                    },
-                                    colors = CardeckColors.filledButtonColors(),
-                                    border = CardeckColors.filledButtonBorder(),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("Actualizar tarjeta")
-                                }
-                                FilledTonalButton(
-                                    onClick = { viewModel.chooseImportAsNewCard() },
-                                    colors = CardeckColors.tonalButtonColors(),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("Guardar como tarjeta nueva")
-                                }
-                            }
-                        }
-                    },
-                    confirmButton = {},
-                    dismissButton = {
-                        TextButton(onClick = { viewModel.dismissImportCard() }) {
-                            Text("Cancelar", color = colors.textMuted)
-                        }
-                    }
-                )
-            } else {
-                val importOptions = listOf(CardGroupEntity.uncategorized()) + state.normalGroups
-                AlertDialog(
-                    onDismissRequest = { viewModel.dismissImportCard() },
-                    containerColor = colors.surfaceCard,
-                    titleContentColor = colors.textPrimary,
-                    textContentColor = colors.textPrimary,
-                    title = {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Importar tarjeta (.cardeck)",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "${pending.payload.displayTitle} · ${pending.resolvedUid}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.textMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    },
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = "Elige en qué carpeta guardar la tarjeta recibida:",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textMuted
-                            )
-                            importOptions.forEach { group ->
-                                val groupAccent = GroupIconCatalog.parseColor(group.accentColorHex, colors.accent)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(colors.surfaceElevated)
-                                        .clickable {
-                                            showSettingsScreen = false
-                                            viewModel.importSharedCard(pending.uri, group.id, focusAfterImport = true)
-                                        }
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = GroupIconCatalog.iconFor(group.iconKey),
-                                        contentDescription = null,
-                                        tint = if (group.isUncategorized) colors.textMuted else groupAccent,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Text(
-                                        text = group.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = colors.textPrimary,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                            }
-                        }
-                    },
-                    confirmButton = {},
-                    dismissButton = {
-                        TextButton(onClick = { viewModel.dismissImportCard() }) {
-                            Text("Cancelar", color = colors.textMuted)
-                        }
-                    }
-                )
-            }
+        pendingPackageImport?.let { pending ->
+            PendingPackageImportDialog(
+                pending = pending,
+                normalGroups = state.normalGroups,
+                onUpdateExistingSingleCard = { single ->
+                    showSettingsScreen = false
+                    viewModel.updateExistingCardFromImport(single, focusAfterUpdate = true)
+                },
+                onChooseImportSingleAsNew = {
+                    viewModel.chooseImportAsNewCard()
+                },
+                onImportSingleToExistingGroup = { single, groupId ->
+                    showSettingsScreen = false
+                    viewModel.importSharedCard(single.uri, groupId, focusAfterImport = true)
+                },
+                onImportSingleCreatingGroup = { single, meta ->
+                    showSettingsScreen = false
+                    viewModel.importSharedCardCreatingGroup(single.uri, meta, focusAfterImport = true)
+                },
+                onImportCollection = { collection, updateMatching ->
+                    showSettingsScreen = false
+                    viewModel.importSharedCollection(collection, updateMatchingCards = updateMatching)
+                },
+                onDismiss = { viewModel.dismissImportCard() }
+            )
         }
 
         CardTransferDialog(

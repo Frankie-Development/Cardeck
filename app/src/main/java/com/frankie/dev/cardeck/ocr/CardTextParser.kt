@@ -5,6 +5,8 @@ data class ParsedCardInfo(
     val jobTitle: String = "",
     val company: String = "",
     val phones: List<String> = emptyList(),
+    val bankAccounts: List<String> = emptyList(),
+    val interbankAccounts: List<String> = emptyList(),
     val emails: List<String> = emptyList(),
     val websites: List<String> = emptyList(),
     val socials: List<String> = emptyList(),
@@ -13,7 +15,8 @@ data class ParsedCardInfo(
 
 /**
  * Analizador heurístico de texto extraído de tarjetas de presentación (frente y reverso)
- * con soporte para español e inglés.
+ * con soporte para español e inglés, incluyendo detección de cuentas bancarias (14 dígitos, etc.)
+ * y cuentas interbancarias CCI (20 dígitos).
  */
 object CardTextParser {
 
@@ -25,8 +28,39 @@ object CardTextParser {
         pattern = "(?i)\\b((?:https?://|www\\.)[a-z0-9\\-]+(?:\\.[a-z0-9\\-]+)+(?:/[^\\s]*)?|[a-z0-9\\-]+\\.(?:com|pe|org|net|io|co|dev|app|studio|ai|es|mx|cl|ar|ec|bo|biz|info)(?:/[^\\s]*)?)"
     )
 
+    // Etiquetas explícitas de CCI / cuenta interbancaria (20 dígitos con o sin espacios/guiones)
+    private val labeledInterbankRegex = Regex(
+        pattern = "(?i)(?:\\b(?:c\\.?\\s*c\\.?\\s*i\\.?|cta\\.?\\s*interbancaria|cuenta\\s+interbancaria|interbancaria)\\b\\s*[:\\->»#°\\s]*)(\\d(?:[\\s\\-]?\\d){19})(?!\\d)"
+    )
+
+    // Secuencia de 20 dígitos contiguos o unidos por guiones (siempre es cuenta interbancaria CCI)
+    private val unlabeledInterbankRegex = Regex(
+        pattern = "(?<!\\d)(\\d(?:\\-?\\d){19})(?!\\d)"
+    )
+
+    // Etiquetas explícitas de banco o cuenta bancaria (10 a 20 dígitos; si son 20 va a CCI, 10..19 a cuenta bancaria)
+    private val labeledBankAccountRegex = Regex(
+        pattern = "(?i)(?:[>»]?\\b(?:bcp|bbva|interbank|scotiabank|banbif|pichincha|mibanco|gnbb|falabella|ripley|banco(?:\\s+de\\s+la\\s+naci[oó]n)?|b\\.?n\\.?|cta\\.?\\s*(?:cte\\.?|corriente|ahorros?|bancaria|soles|d[oó]lares|detracci[oó]n|s/|\\$)?|cuenta\\s*(?:corriente|de\\s+ahorros?|ahorros?|bancaria|soles|d[oó]lares|detracci[oó]n)?)\\b[>»:\\-\\s#°.]*)(\\d(?:[\\s\\-]?\\d){9,19})(?!\\d)"
+    )
+
+    // Secuencia de 13 a 19 dígitos contiguos o unidos por guiones sin '+' (ej. BCP 14 dígitos, Interbank 13, BBVA 18)
+    private val unlabeledBankAccountRegex = Regex(
+        pattern = "(?<![+\\d])(\\d(?:\\-?\\d){12,18})(?!\\d)"
+    )
+
+    // RUC peruano etiquetado (11 dígitos) para no confundirlo con un teléfono
+    private val labeledRucRegex = Regex(
+        pattern = "(?i)\\br\\.?u\\.?c\\.?\\s*[:\\-]?\\s*(?:10|20)\\d{9}\\b"
+    )
+
     private val phoneRegex = Regex(
-        pattern = "(?:\\+?\\d{1,3}[\\s.\\-]?)?(?:\\(?\\d{2,4}\\)?[\\s.\\-]?)?\\d{3,4}[\\s.\\-]?\\d{3,4}(?:[\\s.\\-]?\\d{2,4})?"
+        pattern = listOf(
+            "\\+\\d{1,3}[\\s.\\-]?(?:\\(\\d{1,4}\\)[\\s.\\-]?)?\\d{2,4}(?:[\\s.\\-]?\\d{3,4}){1,2}",
+            "\\(\\d{1,4}\\)[\\s.\\-]?\\d{3,4}(?:[\\s.\\-]?\\d{3,4})?",
+            "\\b\\d{2}[\\s.\\-]\\d{3,4}[\\s.\\-]\\d{3,4}(?:[\\s.\\-]\\d{2,4})?\\b",
+            "\\b\\d{3,4}(?:[\\s.\\-]\\d{3,4}){1,2}\\b",
+            "\\b\\d{7,12}\\b"
+        ).joinToString("|")
     )
 
     private val socialHandleRegex = Regex(
@@ -85,6 +119,9 @@ object CardTextParser {
         val websites = linkedSetOf<String>()
         val socials = linkedSetOf<String>()
         val phones = linkedSetOf<String>()
+        val seenPhoneDigits = mutableSetOf<String>()
+        val bankAccounts = linkedSetOf<String>()
+        val interbankAccounts = linkedSetOf<String>()
         val addressLines = mutableListOf<String>()
         val candidateLines = mutableListOf<String>()
 
@@ -118,20 +155,69 @@ object CardTextParser {
                 }
             }
 
-            // 4. Teléfonos
-            phoneRegex.findAll(remaining).forEach { match ->
+            // 4. Cuentas interbancarias CCI (20 dígitos) — extraer ANTES de cuentas bancarias y teléfonos
+            labeledInterbankRegex.findAll(remaining).toList().forEach { match ->
+                val digits = match.groupValues[1].filter { it.isDigit() }
+                if (digits.length == 20) {
+                    interbankAccounts.add(digits)
+                    remaining = remaining.replace(match.value, " ")
+                }
+            }
+            unlabeledInterbankRegex.findAll(remaining).toList().forEach { match ->
+                val digits = match.groupValues[1].filter { it.isDigit() }
+                if (digits.length == 20) {
+                    interbankAccounts.add(digits)
+                    remaining = remaining.replace(match.value, " ")
+                }
+            }
+
+            // 5. Cuentas bancarias (14 dígitos BCP, 13-19 dígitos contiguos/con guiones, o 10-19 con etiqueta de banco/cuenta)
+            labeledBankAccountRegex.findAll(remaining).toList().forEach { match ->
+                val digits = match.groupValues[1].filter { it.isDigit() }
+                when (digits.length) {
+                    20 -> {
+                        interbankAccounts.add(digits)
+                        remaining = remaining.replace(match.value, " ")
+                    }
+                    in 10..19 -> {
+                        bankAccounts.add(digits)
+                        remaining = remaining.replace(match.value, " ")
+                    }
+                }
+            }
+            unlabeledBankAccountRegex.findAll(remaining).toList().forEach { match ->
+                val digits = match.groupValues[1].filter { it.isDigit() }
+                if (digits.length in 13..19) {
+                    bankAccounts.add(digits)
+                    remaining = remaining.replace(match.value, " ")
+                }
+            }
+
+            // 6. Excluir RUC etiquetado de la detección de teléfonos
+            val phoneScanTarget = labeledRucRegex.replace(remaining, " ")
+
+            // 7. Teléfonos (7..12 dígitos, o hasta 13 si lleva '+' internacional; nunca 14+ ni cuentas bancarias)
+            phoneRegex.findAll(phoneScanTarget).forEach { match ->
                 val rawPhone = match.value.trim()
                 val digits = rawPhone.filter { it.isDigit() }
-                // Evitar años sueltos o códigos postales cortos; teléfonos válidos suelen tener 7..15 dígitos
-                if (digits.length in 7..15) {
-                    phones.add(rawPhone)
+                val hasPlus = rawPhone.startsWith("+")
+                val validPhoneLength = if (hasPlus) digits.length in 8..13 else digits.length in 7..12
+                if (validPhoneLength && digits !in bankAccounts && digits !in interbankAccounts) {
+                    if (seenPhoneDigits.add(digits)) {
+                        phones.add(rawPhone)
+                    }
                     remaining = remaining.replace(rawPhone, " ")
                 }
             }
 
             val cleaned = remaining
-                .replace(Regex("(?i)\\b(tel\\.?|telf\\.?|cel\\.?|móvil|movil|whatsapp|wsp|email|e-mail|correo|web|dir\\.?|dirección|direccion)\\s*:?"), "")
-                .trim(' ', '-', '|', '/', '•', '·', ':', ',')
+                .replace(
+                    Regex(
+                        "(?i)\\b(tel\\.?|telf\\.?|cel\\.?|móvil|movil|whatsapp|wsp|email|e-mail|correo|web|dir\\.?|dirección|direccion|bcp|bbva|interbank|scotiabank|banbif|pichincha|cci|c\\.c\\.i\\.?|cta\\.?\\s*cte\\.?|cta\\.?|cuenta\\s*(?:corriente|bancaria|interbancaria|ahorros?)?)\\s*:?"
+                    ),
+                    ""
+                )
+                .trim(' ', '-', '|', '/', '•', '·', ':', ',', '>', '<', '»', '«')
 
             if (cleaned.length < 2) continue
 
@@ -193,6 +279,8 @@ object CardTextParser {
             jobTitle = jobTitle,
             company = company,
             phones = phones.toList(),
+            bankAccounts = bankAccounts.toList(),
+            interbankAccounts = interbankAccounts.toList(),
             emails = emails.toList(),
             websites = websites.toList(),
             socials = socials.toList(),

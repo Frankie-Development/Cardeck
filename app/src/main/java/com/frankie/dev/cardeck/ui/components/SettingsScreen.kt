@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Upload
@@ -58,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +70,7 @@ import com.frankie.dev.cardeck.ui.model.AppThemeMode
 import com.frankie.dev.cardeck.ui.model.AppearanceSettings
 import com.frankie.dev.cardeck.ui.theme.AccentContrastUtils
 import com.frankie.dev.cardeck.ui.theme.CardeckColors
+import com.frankie.dev.cardeck.ui.theme.DisplayCapabilitiesHelper
 import com.frankie.dev.cardeck.update.AppUpdateStatus
 import com.frankie.dev.cardeck.update.AppUpdateUiState
 
@@ -96,11 +99,14 @@ fun SettingsScreen(
     onExportBackupClick: () -> Unit,
     onImportBackupClick: () -> Unit,
     onImportCardClick: () -> Unit,
+    onShareDeckClick: () -> Unit,
     onCheckUpdatesClick: () -> Unit,
     onOpenUpdateModalClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = CardeckColors.current
+    val context = LocalContext.current
+    val isOledSupported = remember(context) { DisplayCapabilitiesHelper.isOledDisplayLikely(context) }
     var showColorPicker by remember { mutableStateOf(false) }
 
     Column(
@@ -254,7 +260,7 @@ fun SettingsScreen(
             val isDarkActive = appearance.themeMode == AppThemeMode.DARK ||
                 (appearance.themeMode == AppThemeMode.SYSTEM && isSystemInDarkTheme())
             AnimatedVisibility(
-                visible = isDarkActive,
+                visible = isDarkActive && isOledSupported,
                 enter = expandVertically(tween(180)) + fadeIn(tween(150)),
                 exit = shrinkVertically(tween(160)) + fadeOut(tween(120))
             ) {
@@ -401,21 +407,28 @@ fun SettingsScreen(
                     ActionSettingsRow(
                         icon = Icons.Rounded.Upload,
                         title = "Restaurar desde respaldo (.zip)",
-                        description = "Importa grupos, contactos y fotos desde un archivo de respaldo previo",
+                        description = "Importa grupos, contactos, fotos y configuración desde un respaldo previo",
                         onClick = onImportBackupClick
                     )
                     HorizontalDivider(color = colors.outlineGhost)
                     ActionSettingsRow(
                         icon = Icons.Rounded.Download,
                         title = "Crear archivo de respaldo (.zip)",
-                        description = "Guarda $cardsCount tarjetas, $groupsCount grupos y todas sus fotos en un archivo",
+                        description = "Guarda $cardsCount tarjetas, $groupsCount grupos, fotos y toda tu configuración",
                         onClick = onExportBackupClick
                     )
                     HorizontalDivider(color = colors.outlineGhost)
                     ActionSettingsRow(
+                        icon = Icons.Rounded.Share,
+                        title = "Compartir tarjetero completo",
+                        description = "Envía tus $cardsCount tarjetas y $groupsCount carpetas por QR cercano o archivo .cardeck",
+                        onClick = onShareDeckClick
+                    )
+                    HorizontalDivider(color = colors.outlineGhost)
+                    ActionSettingsRow(
                         icon = Icons.Rounded.FileOpen,
-                        title = "Importar tarjeta (.cardeck)",
-                        description = "Agrega una tarjeta compartida individual con sus imágenes, campos y códigos QR",
+                        title = "Importar paquete (.cardeck)",
+                        description = "Agrega una tarjeta, una carpeta o un tarjetero completo con imágenes y códigos QR",
                         onClick = onImportCardClick
                     )
                 }

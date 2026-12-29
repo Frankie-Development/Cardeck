@@ -22,6 +22,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -44,12 +45,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.Notes
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Badge
@@ -72,7 +76,6 @@ import androidx.compose.material.icons.rounded.FlipCameraAndroid
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAddAlt1
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -81,6 +84,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -108,6 +112,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.SolidColor
@@ -119,6 +124,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -128,7 +135,10 @@ import com.frankie.dev.cardeck.ocr.CardQrProcessor
 import com.frankie.dev.cardeck.ui.model.GroupIconCatalog
 import com.frankie.dev.cardeck.ui.theme.CardeckColors
 import java.io.File
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 private enum class ContactActionType {
     CALL,
@@ -167,14 +177,15 @@ fun FocusedCardOverlay(
     var isPanelExpanded by remember { mutableStateOf(false) }
     var showPhotoSourceModal by remember(card.id) { mutableStateOf<Boolean?>(null) } // true = anverso, false = reverso
     var dragAccumX by remember { mutableFloatStateOf(0f) }
+    var dragTiltDeg by remember { mutableFloatStateOf(0f) }
 
     val effectivePanelExpanded = isEditingInline || isPanelExpanded
 
     val rotationYAnim by animateFloatAsState(
-        targetValue = if (isFlipped) 180f else 0f,
+        targetValue = (if (isFlipped) 180f else 0f) + dragTiltDeg,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessLow
+            dampingRatio = 0.82f,
+            stiffness = 280f
         ),
         label = "cardFlip3D"
     )
@@ -261,7 +272,8 @@ fun FocusedCardOverlay(
                 .padding(horizontal = 22.dp),
             contentAlignment = Alignment.Center
         ) {
-            val showBack = rotationYAnim > 90f
+            val normalizedAngle = ((rotationYAnim % 360f) + 360f) % 360f
+            val showBack = normalizedAngle in 90f..270f
             val activeAspectRatio = remember(card.frontImagePath, card.backImagePath, showBack) {
                 val primary = if (showBack) card.backImagePath else card.frontImagePath
                 val fallback = if (showBack) card.frontImagePath else card.backImagePath
@@ -274,37 +286,58 @@ fun FocusedCardOverlay(
                 animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                 label = "focusedCardAspectRatio"
             )
-            val availableCardHeight = (maxHeight - 64.dp).coerceAtLeast(120.dp)
+            val availableCardHeight = (maxHeight - 72.dp).coerceAtLeast(120.dp)
             val fittedCardWidth = minOf(maxWidth, availableCardHeight * animatedAspectRatio)
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                val flatShadowFactor = ((abs(rotationYAnim - 90f) - 70f) / 20f).coerceIn(0f, 1f)
+                val angleRad = normalizedAngle * (PI / 180.0)
+                val sinFlip = abs(sin(angleRad)).toFloat().coerceIn(0f, 1f)
+                val cosFlip = abs(cos(angleRad)).toFloat().coerceIn(0f, 1f)
+                val flipScale = 1f - (0.06f * sinFlip)
+                val flipLiftPx = with(density) { (-8f * sinFlip).dp.toPx() }
+                val cardShape = RoundedCornerShape(22.dp)
+
                 Box(
                     modifier = Modifier
                         .width(fittedCardWidth)
                         .pointerInput(Unit) {
                             detectHorizontalDragGestures(
-                                onDragStart = { dragAccumX = 0f },
+                                onDragStart = {
+                                    dragAccumX = 0f
+                                    dragTiltDeg = 0f
+                                },
                                 onHorizontalDrag = { _, dragAmount ->
                                     dragAccumX += dragAmount
+                                    dragTiltDeg = (dragAccumX * 0.18f).coerceIn(-38f, 38f)
                                 },
                                 onDragEnd = {
-                                    if (abs(dragAccumX) > 48f) {
+                                    val shouldFlip = abs(dragAccumX) > 48f
+                                    dragAccumX = 0f
+                                    dragTiltDeg = 0f
+                                    if (shouldFlip) {
                                         onToggleFlip()
                                     }
+                                },
+                                onDragCancel = {
                                     dragAccumX = 0f
+                                    dragTiltDeg = 0f
                                 }
                             )
                         }
-                        .clickable { onToggleFlip() }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { onToggleFlip() }
                         .graphicsLayer {
                             rotationY = rotationYAnim
-                            cameraDistance = 24f * density.density
-                            shadowElevation = with(density) { (12f * flatShadowFactor).dp.toPx() }
-                            shape = RoundedCornerShape(22.dp)
+                            scaleX = flipScale
+                            scaleY = flipScale
+                            translationY = flipLiftPx
+                            cameraDistance = 16f * density.density
+                            shape = cardShape
                             clip = true
                         }
                 ) {
@@ -333,6 +366,23 @@ fun FocusedCardOverlay(
                         }
                     }
 
+                    // Iluminación dinámica y reflejo especular suave durante el giro 3D
+                    if (sinFlip > 0.02f) {
+                        val sheenSweep = (normalizedAngle % 180f) / 180f
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        0f to Color.Black.copy(alpha = 0.20f * sinFlip),
+                                        (sheenSweep * 0.85f + 0.08f).coerceIn(0.08f, 0.92f) to
+                                            Color.White.copy(alpha = 0.16f * sinFlip),
+                                        1f to Color.Black.copy(alpha = 0.24f * sinFlip)
+                                    )
+                                )
+                        )
+                    }
+
                     // Ícono en la misma tarjeta para volver a tomar foto o reemplazar por imágenes (solo en modo edición)
                     if (isEditingInline) {
                         Surface(
@@ -359,7 +409,24 @@ fun FocusedCardOverlay(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                // Sombra de contacto realista bajo la tarjeta (se estrecha y suaviza al girar en 3D)
+                Box(
+                    modifier = Modifier
+                        .padding(top = 6.dp)
+                        .width(fittedCardWidth * (0.28f + 0.62f * cosFlip))
+                        .height(10.dp)
+                        .background(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = (if (colors.isDarkTheme) 0.42f else 0.18f) * (0.45f + 0.55f * cosFlip)),
+                                    Color.Transparent
+                                )
+                            ),
+                            shape = CircleShape
+                        )
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
 
                 Surface(
                     onClick = onToggleFlip,
@@ -510,6 +577,16 @@ private fun InlineEditBottomPanel(
             if (card.phones.isEmpty()) add("") else addAll(card.phones)
         }
     }
+    val bankAccounts = remember(card.id) {
+        mutableStateListOf<String>().apply {
+            if (card.bankAccounts.isEmpty()) add("") else addAll(card.bankAccounts)
+        }
+    }
+    val interbankAccounts = remember(card.id) {
+        mutableStateListOf<String>().apply {
+            if (card.interbankAccounts.isEmpty()) add("") else addAll(card.interbankAccounts)
+        }
+    }
     val emails = remember(card.id) {
         mutableStateListOf<String>().apply {
             if (card.emails.isEmpty()) add("") else addAll(card.emails)
@@ -617,6 +694,8 @@ private fun InlineEditBottomPanel(
                                         jobTitle = jobTitle.trim(),
                                         company = company.trim(),
                                         phonesJson = BusinessCardEntity.encodeStringList(phones),
+                                        bankAccountsJson = BusinessCardEntity.encodeStringList(bankAccounts),
+                                        interbankAccountsJson = BusinessCardEntity.encodeStringList(interbankAccounts),
                                         emailsJson = BusinessCardEntity.encodeStringList(emails),
                                         websitesJson = BusinessCardEntity.encodeStringList(websites),
                                         socialsJson = BusinessCardEntity.encodeStringList(socials),
@@ -767,7 +846,24 @@ private fun InlineEditBottomPanel(
                     itemLabel = "Teléfono",
                     addLabel = "Agregar teléfono",
                     values = phones,
-                    placeholder = "Ej. +51 999 888 777"
+                    placeholder = "Ej. +51 999 888 777",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
+                )
+                RepeatableContactEditSection(
+                    icon = Icons.Rounded.AccountBalance,
+                    itemLabel = "Cuenta bancaria",
+                    addLabel = "Agregar cuenta bancaria",
+                    values = bankAccounts,
+                    placeholder = "Ej. 19138662923056",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
+                RepeatableContactEditSection(
+                    icon = Icons.Rounded.SwapHoriz,
+                    itemLabel = "Cuenta interbancaria (CCI)",
+                    addLabel = "Agregar CCI",
+                    values = interbankAccounts,
+                    placeholder = "Ej. 00219113866292305658",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                 )
                 RepeatableContactEditSection(
                     icon = Icons.Rounded.Email,
@@ -833,6 +929,9 @@ private fun EditableContactRow(
     placeholder: String,
     singleLine: Boolean = true,
     maxLines: Int = 1,
+    keyboardOptions: KeyboardOptions = KeyboardOptions(
+        capitalization = KeyboardCapitalization.Sentences
+    ),
     onRemove: (() -> Unit)? = null
 ) {
     val colors = CardeckColors.current
@@ -869,6 +968,7 @@ private fun EditableContactRow(
                 onValueChange = onValueChange,
                 singleLine = singleLine,
                 maxLines = if (singleLine) 1 else maxLines,
+                keyboardOptions = keyboardOptions,
                 textStyle = MaterialTheme.typography.bodyMedium.copy(
                     color = colors.textPrimary,
                     fontWeight = FontWeight.Medium
@@ -916,7 +1016,10 @@ private fun RepeatableContactEditSection(
     itemLabel: String,
     addLabel: String,
     values: MutableList<String>,
-    placeholder: String
+    placeholder: String,
+    keyboardOptions: KeyboardOptions = KeyboardOptions(
+        capitalization = KeyboardCapitalization.Sentences
+    )
 ) {
     val colors = CardeckColors.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -927,6 +1030,7 @@ private fun RepeatableContactEditSection(
                 value = item,
                 onValueChange = { values[index] = it },
                 placeholder = placeholder,
+                keyboardOptions = keyboardOptions,
                 onRemove = if (values.size > 1) {
                     { values.removeAt(index) }
                 } else null
@@ -1185,6 +1289,20 @@ private fun ContactBottomPanel(
                             if (card.phones.size > 1) "Teléfono ${idx + 1}" else "Teléfono",
                             phone
                         ) { onCopyText("Teléfono", phone) }
+                    }
+                    card.bankAccounts.forEachIndexed { idx, account ->
+                        ContactTextRow(
+                            Icons.Rounded.AccountBalance,
+                            if (card.bankAccounts.size > 1) "Cuenta bancaria ${idx + 1}" else "Cuenta bancaria",
+                            account
+                        ) { onCopyText("Cuenta bancaria", account) }
+                    }
+                    card.interbankAccounts.forEachIndexed { idx, cci ->
+                        ContactTextRow(
+                            Icons.Rounded.SwapHoriz,
+                            if (card.interbankAccounts.size > 1) "Cuenta interbancaria (CCI) ${idx + 1}" else "Cuenta interbancaria (CCI)",
+                            cci
+                        ) { onCopyText("CCI", cci) }
                     }
                     card.emails.forEachIndexed { idx, email ->
                         ContactTextRow(
@@ -1611,7 +1729,7 @@ private fun RegeneratedQrTile(
                     overflow = TextOverflow.Ellipsis
                 )
                 Icon(
-                    imageVector = Icons.Rounded.OpenInNew,
+                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                     contentDescription = null,
                     tint = colors.accentContent,
                     modifier = Modifier.size(12.dp)
@@ -1685,6 +1803,8 @@ private fun launchSaveContactIntent(context: Context, card: BusinessCardEntity) 
         if (card.emails.size > 1) putExtra(ContactsContract.Intents.Insert.SECONDARY_EMAIL, card.emails[1])
         if (card.address.isNotBlank()) putExtra(ContactsContract.Intents.Insert.POSTAL, card.address)
         val extraNotes = buildString {
+            if (card.bankAccounts.isNotEmpty()) appendLine("Cuenta bancaria: ${card.bankAccounts.joinToString(", ")}")
+            if (card.interbankAccounts.isNotEmpty()) appendLine("CCI: ${card.interbankAccounts.joinToString(", ")}")
             if (card.websites.isNotEmpty()) appendLine("Web: ${card.websites.joinToString(", ")}")
             if (card.socials.isNotEmpty()) appendLine("Redes: ${card.socials.joinToString(", ")}")
             if (card.notes.isNotBlank()) appendLine(card.notes)

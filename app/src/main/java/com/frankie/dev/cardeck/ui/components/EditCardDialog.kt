@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DocumentScanner
@@ -46,6 +47,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.frankie.dev.cardeck.data.BusinessCardEntity
@@ -72,6 +76,8 @@ fun EditCardDialog(
     var jobTitle by remember(card.id) { mutableStateOf(card.jobTitle) }
     var company by remember(card.id) { mutableStateOf(card.company) }
     var phonesText by remember(card.id) { mutableStateOf(card.phones.joinToString("\n")) }
+    var bankAccountsText by remember(card.id) { mutableStateOf(card.bankAccounts.joinToString("\n")) }
+    var interbankAccountsText by remember(card.id) { mutableStateOf(card.interbankAccounts.joinToString("\n")) }
     var emailsText by remember(card.id) { mutableStateOf(card.emails.joinToString("\n")) }
     var websitesText by remember(card.id) { mutableStateOf(card.websites.joinToString("\n")) }
     var socialsText by remember(card.id) { mutableStateOf(card.socials.joinToString("\n")) }
@@ -161,11 +167,14 @@ fun EditCardDialog(
                     }
                 }
 
+                val sentenceKeyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
                 OutlinedTextField(
                     value = fullName,
                     onValueChange = { fullName = it },
                     label = { Text("Nombre completo") },
                     singleLine = true,
+                    shape = CardeckColors.inputShape,
+                    keyboardOptions = sentenceKeyboard,
                     colors = CardeckColors.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -174,6 +183,8 @@ fun EditCardDialog(
                     onValueChange = { jobTitle = it },
                     label = { Text("Cargo") },
                     singleLine = true,
+                    shape = CardeckColors.inputShape,
+                    keyboardOptions = sentenceKeyboard,
                     colors = CardeckColors.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -182,6 +193,8 @@ fun EditCardDialog(
                     onValueChange = { company = it },
                     label = { Text("Empresa") },
                     singleLine = true,
+                    shape = CardeckColors.inputShape,
+                    keyboardOptions = sentenceKeyboard,
                     colors = CardeckColors.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -190,6 +203,28 @@ fun EditCardDialog(
                     onValueChange = { phonesText = it },
                     label = { Text("Teléfonos (uno por línea)") },
                     maxLines = 3,
+                    shape = CardeckColors.inputShape,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    colors = CardeckColors.outlinedTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = bankAccountsText,
+                    onValueChange = { bankAccountsText = it },
+                    label = { Text("Cuentas bancarias (una por línea)") },
+                    maxLines = 3,
+                    shape = CardeckColors.inputShape,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = CardeckColors.outlinedTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = interbankAccountsText,
+                    onValueChange = { interbankAccountsText = it },
+                    label = { Text("Cuentas interbancarias CCI (una por línea)") },
+                    maxLines = 3,
+                    shape = CardeckColors.inputShape,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     colors = CardeckColors.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -198,6 +233,8 @@ fun EditCardDialog(
                     onValueChange = { emailsText = it },
                     label = { Text("Correos (uno por línea)") },
                     maxLines = 3,
+                    shape = CardeckColors.inputShape,
+                    keyboardOptions = sentenceKeyboard,
                     colors = CardeckColors.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -206,6 +243,8 @@ fun EditCardDialog(
                     onValueChange = { websitesText = it },
                     label = { Text("Sitios web (uno por línea)") },
                     maxLines = 2,
+                    shape = CardeckColors.inputShape,
+                    keyboardOptions = sentenceKeyboard,
                     colors = CardeckColors.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -214,6 +253,8 @@ fun EditCardDialog(
                     onValueChange = { socialsText = it },
                     label = { Text("Redes sociales (una por línea)") },
                     maxLines = 2,
+                    shape = CardeckColors.inputShape,
+                    keyboardOptions = sentenceKeyboard,
                     colors = CardeckColors.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -222,6 +263,8 @@ fun EditCardDialog(
                     onValueChange = { address = it },
                     label = { Text("Dirección") },
                     maxLines = 2,
+                    shape = CardeckColors.inputShape,
+                    keyboardOptions = sentenceKeyboard,
                     colors = CardeckColors.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -230,6 +273,8 @@ fun EditCardDialog(
                     onValueChange = { notes = it },
                     label = { Text("Notas") },
                     maxLines = 3,
+                    shape = CardeckColors.inputShape,
+                    keyboardOptions = sentenceKeyboard,
                     colors = CardeckColors.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -245,6 +290,8 @@ fun EditCardDialog(
                             jobTitle = jobTitle.trim(),
                             company = company.trim(),
                             phonesJson = BusinessCardEntity.encodeStringList(phonesText.lines()),
+                            bankAccountsJson = BusinessCardEntity.encodeStringList(bankAccountsText.lines()),
+                            interbankAccountsJson = BusinessCardEntity.encodeStringList(interbankAccountsText.lines()),
                             emailsJson = BusinessCardEntity.encodeStringList(emailsText.lines()),
                             websitesJson = BusinessCardEntity.encodeStringList(websitesText.lines()),
                             socialsJson = BusinessCardEntity.encodeStringList(socialsText.lines()),
@@ -334,11 +381,12 @@ private fun EditableCardImageSlot(
         ) {
             FilledTonalButton(
                 onClick = onScan,
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                colors = CardeckColors.tonalButtonColors(),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(30.dp)
+                    .heightIn(min = 34.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.DocumentScanner,
@@ -346,15 +394,15 @@ private fun EditableCardImageSlot(
                     modifier = Modifier.size(14.dp)
                 )
                 Spacer(modifier = Modifier.width(3.dp))
-                Text("Cámara", style = MaterialTheme.typography.labelSmall)
+                Text("Cámara", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             TextButton(
                 onClick = onGallery,
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(30.dp)
+                    .heightIn(min = 34.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PhotoLibrary,

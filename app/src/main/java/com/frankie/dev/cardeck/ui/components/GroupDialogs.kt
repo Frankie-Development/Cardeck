@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Colorize
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -65,6 +67,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -82,6 +85,7 @@ fun GroupEditorDialog(
     recentColors: List<String> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (name: String, iconKey: String, colorHex: String) -> Unit,
+    onShare: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null
 ) {
     val colors = CardeckColors.current
@@ -110,16 +114,39 @@ fun GroupEditorDialog(
                     text = if (existingGroup == null) "Nuevo grupo" else "Editar grupo",
                     style = MaterialTheme.typography.titleLarge,
                     color = colors.textPrimary,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
-                if (existingGroup != null && canDelete && onDelete != null) {
-                    TextButton(onClick = onDelete) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Eliminar grupo",
-                            tint = colors.redError,
-                            modifier = Modifier.size(18.dp)
-                        )
+                if (existingGroup != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onShare != null) {
+                            IconButton(
+                                onClick = onShare,
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = "Compartir carpeta",
+                                    tint = colors.accentContent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        if (canDelete && onDelete != null) {
+                            IconButton(
+                                onClick = onDelete,
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Eliminar grupo",
+                                    tint = colors.redError,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -132,9 +159,28 @@ fun GroupEditorDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Nombre del grupo") },
-                    placeholder = { Text("Ej. Proveedores, Diseño, Médicos...") },
+                    label = {
+                        Text(
+                            text = "Nombre del grupo",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    placeholder = {
+                        Text(
+                            text = "Ej. Proveedores...",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    },
                     singleLine = true,
+                    maxLines = 1,
+                    textStyle = MaterialTheme.typography.bodyMedium,
+                    shape = CardeckColors.inputShape,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences
+                    ),
                     colors = CardeckColors.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )

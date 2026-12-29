@@ -2,6 +2,7 @@ package com.frankie.dev.cardeck.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,10 +25,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.frankie.dev.cardeck.BuildConfig
 import com.frankie.dev.cardeck.ui.theme.CardeckColors
@@ -35,6 +38,48 @@ import com.frankie.dev.cardeck.update.AppReleaseInfo
 import com.frankie.dev.cardeck.update.AppUpdateStatus
 import com.frankie.dev.cardeck.update.AppUpdateUiState
 import kotlin.math.roundToInt
+
+/**
+ * Limpia el texto de notas de GitHub Release para mostrar únicamente una descripción
+ * amigable dentro de la app (sin "Full Changelog", enlaces compare ni ruido markdown).
+ */
+private fun formatReleaseNotesForApp(raw: String): String {
+    val lines = raw.lineSequence()
+        .map { it.trim() }
+        .filter { line ->
+            if (line.isEmpty()) return@filter false
+            val lower = line.lowercase()
+            !lower.contains("full changelog") &&
+                !lower.contains("github.com/") &&
+                !lower.startsWith("http://") &&
+                !lower.startsWith("https://") &&
+                !lower.startsWith("<!--") &&
+                lower != "## what's changed" &&
+                lower != "what's changed"
+        }
+        .map { line ->
+            val noMarkdown = line
+                .replace(Regex("^#{1,6}\\s*"), "")
+                .replace("**", "")
+                .replace("__", "")
+                .replace(Regex("\\s+by\\s+@[A-Za-z0-9_-]+\\s+in\\s+https?://\\S+"), "")
+                .replace(Regex("\\s+in\\s+https?://\\S+"), "")
+                .trim()
+            when {
+                noMarkdown.startsWith("- ") -> "• " + noMarkdown.removePrefix("- ").trim()
+                noMarkdown.startsWith("* ") -> "• " + noMarkdown.removePrefix("* ").trim()
+                else -> noMarkdown
+            }
+        }
+        .filter { it.isNotBlank() }
+        .toList()
+
+    return if (lines.isEmpty()) {
+        "Incluye nuevas funciones, mejoras visuales y correcciones de estabilidad para Cardeck."
+    } else {
+        lines.joinToString("\n")
+    }
+}
 
 @Composable
 fun UpdateAvailableDialog(
@@ -49,6 +94,9 @@ fun UpdateAvailableDialog(
     val status = updateState.status
     val isDownloading = status is AppUpdateStatus.Downloading
     val isReady = status is AppUpdateStatus.ReadyToInstall
+    val cleanNotes = remember(release.releaseNotes) {
+        formatReleaseNotesForApp(release.releaseNotes)
+    }
 
     AlertDialog(
         onDismissRequest = { if (!isDownloading) onRemindLater() },
@@ -85,7 +133,7 @@ fun UpdateAvailableDialog(
             ) {
                 if (updateState.needsInstallPermission) {
                     Text(
-                        text = "Para instalar la actualización desde GitHub, habilita \"Permitir desde esta fuente\" para Cardeck y luego vuelve a tocar Actualizar.",
+                        text = "Para instalar la actualización, habilita \"Permitir desde esta fuente\" para Cardeck y luego vuelve a tocar Actualizar.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.textMuted
                     )
@@ -102,19 +150,11 @@ fun UpdateAvailableDialog(
                         fontWeight = FontWeight.SemiBold
                     )
 
-                    if (release.releaseNotes.isNotBlank()) {
-                        Text(
-                            text = release.releaseNotes.trim(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textMuted
-                        )
-                    } else {
-                        Text(
-                            text = "Se encontró una versión más reciente publicada en GitHub (${release.assetName}).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textMuted
-                        )
-                    }
+                    Text(
+                        text = cleanNotes,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textMuted
+                    )
 
                     if (isDownloading) {
                         val progress = (status as AppUpdateStatus.Downloading).progress
@@ -144,49 +184,77 @@ fun UpdateAvailableDialog(
             }
         },
         confirmButton = {
-            when {
-                updateState.needsInstallPermission -> {
-                    Button(
-                        onClick = onOpenInstallPermission,
-                        colors = CardeckColors.filledButtonColors(),
-                        border = CardeckColors.filledButtonBorder()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (!isDownloading) {
+                    TextButton(
+                        onClick = onRemindLater,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f, fill = false)
                     ) {
-                        Text("Abrir permisos")
+                        Text(
+                            text = "Recordar más tarde",
+                            color = colors.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
+                } else {
+                    Spacer(modifier = Modifier.width(1.dp))
                 }
-                isReady -> {
-                    Button(
-                        onClick = onInstallReadyApk,
-                        colors = CardeckColors.filledButtonColors(),
-                        border = CardeckColors.filledButtonBorder()
-                    ) {
-                        Text("Instalar ahora")
-                    }
-                }
-                else -> {
-                    Button(
-                        onClick = { onStartUpdate(release) },
-                        enabled = !isDownloading,
-                        colors = CardeckColors.filledButtonColors(),
-                        border = CardeckColors.filledButtonBorder()
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.Download,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (isDownloading) "Descargando..." else "Actualizar")
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                when {
+                    updateState.needsInstallPermission -> {
+                        Button(
+                            onClick = onOpenInstallPermission,
+                            colors = CardeckColors.filledButtonColors(),
+                            border = CardeckColors.filledButtonBorder(),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier.heightIn(min = 42.dp)
+                        ) {
+                            Text("Abrir permisos", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                }
-            }
-        },
-        dismissButton = {
-            if (!isDownloading) {
-                TextButton(onClick = onRemindLater) {
-                    Text("Recordar más tarde", color = colors.textMuted)
+                    isReady -> {
+                        Button(
+                            onClick = onInstallReadyApk,
+                            colors = CardeckColors.filledButtonColors(),
+                            border = CardeckColors.filledButtonBorder(),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier.heightIn(min = 42.dp)
+                        ) {
+                            Text("Instalar ahora", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    else -> {
+                        Button(
+                            onClick = { onStartUpdate(release) },
+                            enabled = !isDownloading,
+                            colors = CardeckColors.filledButtonColors(),
+                            border = CardeckColors.filledButtonBorder(),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier.heightIn(min = 42.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (isDownloading) "Descargando..." else "Actualizar",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
