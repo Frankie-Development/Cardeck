@@ -41,6 +41,12 @@ interface CardeckDao {
     @Query("SELECT * FROM business_cards ORDER BY isFavorite DESC, updatedAt DESC, createdAt DESC")
     fun observeAllCards(): Flow<List<BusinessCardEntity>>
 
+    @Query("SELECT * FROM business_cards ORDER BY isFavorite DESC, updatedAt DESC, createdAt DESC")
+    suspend fun getAllCardsSnapshot(): List<BusinessCardEntity>
+
+    @Query("SELECT * FROM business_cards WHERE cardUid = :cardUid LIMIT 1")
+    suspend fun getCardByUid(cardUid: String): BusinessCardEntity?
+
     @Query("SELECT * FROM business_cards WHERE groupId = :groupId ORDER BY isFavorite DESC, updatedAt DESC, createdAt DESC")
     fun observeCardsByGroup(groupId: Long): Flow<List<BusinessCardEntity>>
 

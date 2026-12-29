@@ -67,6 +67,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.FlipCameraAndroid
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Language
@@ -1203,6 +1204,11 @@ private fun ContactBottomPanel(
                     }
                     if (card.notes.isNotBlank()) {
                         ContactTextRow(Icons.AutoMirrored.Rounded.Notes, "Notas", card.notes) { onCopyText("Notas", card.notes) }
+                    }
+                    if (card.cardUid.isNotBlank()) {
+                        ContactTextRow(Icons.Rounded.Fingerprint, "ID único de tarjeta", card.cardUid) {
+                            onCopyText("ID de tarjeta", card.cardUid)
+                        }
                     }
 
                     if (card.rawFrontText.isNotBlank() || card.rawBackText.isNotBlank()) {

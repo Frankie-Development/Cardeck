@@ -17,10 +17,14 @@ import kotlinx.serialization.json.Json
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index(value = ["groupId"])]
+    indices = [
+        Index(value = ["groupId"]),
+        Index(value = ["cardUid"])
+    ]
 )
 data class BusinessCardEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val cardUid: String = "",
     val groupId: Long,
     val groupIdsJson: String = "[]",
     val frontImagePath: String? = null,
