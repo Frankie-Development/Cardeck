@@ -40,6 +40,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Badge
@@ -59,6 +60,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAddAlt1
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -87,7 +89,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hectorzaga.tarjeterodigital.data.BusinessCardEntity
+import com.hectorzaga.tarjeterodigital.ui.theme.TarjeteroColors
 import kotlin.math.abs
+
+private enum class ContactActionType {
+    CALL,
+    WHATSAPP,
+    EMAIL
+}
 
 /**
  * Vista de tarjeta en foco:
@@ -316,6 +325,7 @@ private fun ContactBottomPanel(
 ) {
     val context = LocalContext.current
     var showRawOcr by remember { mutableStateOf(false) }
+    var pendingPickerAction by remember { mutableStateOf<ContactActionType?>(null) }
 
     Surface(
         modifier = modifier,
@@ -414,9 +424,10 @@ private fun ContactBottomPanel(
                     item {
                         AssistChip(
                             onClick = {
-                                val phone = card.phones.first()
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
+                                if (card.phones.size == 1) {
+                                    launchDial(context, card.phones.first())
+                                } else {
+                                    pendingPickerAction = ContactActionType.CALL
                                 }
                             },
                             label = { Text("Llamar") },
@@ -425,14 +436,34 @@ private fun ContactBottomPanel(
                             }
                         )
                     }
+                    item {
+                        AssistChip(
+                            onClick = {
+                                if (card.phones.size == 1) {
+                                    launchWhatsApp(context, card.phones.first())
+                                } else {
+                                    pendingPickerAction = ContactActionType.WHATSAPP
+                                }
+                            },
+                            label = { Text("WhatsApp") },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.Chat,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
+                    }
                 }
                 if (card.emails.isNotEmpty()) {
                     item {
                         AssistChip(
                             onClick = {
-                                val email = card.emails.first()
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$email")))
+                                if (card.emails.size == 1) {
+                                    launchEmail(context, card.emails.first())
+                                } else {
+                                    pendingPickerAction = ContactActionType.EMAIL
                                 }
                             },
                             label = { Text("Correo") },
@@ -631,6 +662,117 @@ private fun ContactBottomPanel(
                 }
             }
         }
+    }
+
+    pendingPickerAction?.let { action ->
+        val (title, icon, options) = when (action) {
+            ContactActionType.CALL -> Triple("Seleccionar número para llamar", Icons.Rounded.Call, card.phones)
+            ContactActionType.WHATSAPP -> Triple("Seleccionar número para WhatsApp", Icons.AutoMirrored.Rounded.Chat, card.phones)
+            ContactActionType.EMAIL -> Triple("Seleccionar correo", Icons.Rounded.Email, card.emails)
+        }
+        ContactOptionPickerDialog(
+            title = title,
+            icon = icon,
+            options = options,
+            onSelect = { selected ->
+                pendingPickerAction = null
+                when (action) {
+                    ContactActionType.CALL -> launchDial(context, selected)
+                    ContactActionType.WHATSAPP -> launchWhatsApp(context, selected)
+                    ContactActionType.EMAIL -> launchEmail(context, selected)
+                }
+            },
+            onDismiss = { pendingPickerAction = null }
+        )
+    }
+}
+
+@Composable
+private fun ContactOptionPickerDialog(
+    title: String,
+    icon: ImageVector,
+    options: List<String>,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = TarjeteroColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surfaceCard,
+        titleContentColor = colors.textPrimary,
+        textContentColor = colors.textPrimary,
+        title = {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.textPrimary,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                options.forEach { item ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.surfaceElevated)
+                            .clickable { onSelect(item) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = colors.accentContent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = item,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar", color = colors.textMuted)
+            }
+        }
+    )
+}
+
+private fun launchDial(context: Context, phone: String) {
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
+    }
+}
+
+private fun launchWhatsApp(context: Context, rawPhone: String) {
+    val trimmed = rawPhone.trim()
+    val digitsOnly = trimmed.filter { it.isDigit() }
+    if (digitsOnly.isEmpty()) return
+    val normalized = if (!trimmed.startsWith("+") && digitsOnly.length == 9 && digitsOnly.startsWith("9")) {
+        "51$digitsOnly"
+    } else {
+        digitsOnly
+    }
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$normalized")))
+    }
+}
+
+private fun launchEmail(context: Context, email: String) {
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$email")))
     }
 }
 

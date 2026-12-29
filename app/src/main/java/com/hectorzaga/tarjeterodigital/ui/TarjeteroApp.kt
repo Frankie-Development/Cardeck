@@ -330,9 +330,37 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                             OutlinedTextField(
                                 value = state.searchQuery,
                                 onValueChange = viewModel::updateSearchQuery,
-                                placeholder = { Text("Buscar por nombre, empresa, teléfono o texto OCR...") },
+                                placeholder = {
+                                    Text(
+                                        text = "Buscar tarjeta o contacto...",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = null,
+                                        tint = colors.textMuted,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                trailingIcon = if (state.searchQuery.isNotEmpty()) {
+                                    {
+                                        IconButton(onClick = { viewModel.updateSearchQuery("") }) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Limpiar búsqueda",
+                                                tint = colors.textMuted,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                } else null,
                                 singleLine = true,
-                                shape = RoundedCornerShape(16.dp),
+                                textStyle = MaterialTheme.typography.bodyMedium,
+                                shape = RoundedCornerShape(14.dp),
                                 colors = TarjeteroColors.outlinedTextFieldColors(),
                                 modifier = Modifier
                                     .fillMaxWidth()

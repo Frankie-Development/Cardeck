@@ -390,16 +390,16 @@ fun SettingsScreen(
                 Column {
                     ActionSettingsRow(
                         icon = Icons.Rounded.Upload,
-                        title = "Crear archivo de respaldo (.zip)",
-                        description = "Guarda $cardsCount tarjetas, $groupsCount grupos y todas sus fotos en un archivo",
-                        onClick = onExportBackupClick
+                        title = "Restaurar desde respaldo (.zip)",
+                        description = "Importa grupos, contactos y fotos desde un archivo de respaldo previo",
+                        onClick = onImportBackupClick
                     )
                     HorizontalDivider(color = colors.outlineGhost)
                     ActionSettingsRow(
                         icon = Icons.Rounded.Download,
-                        title = "Restaurar desde respaldo (.zip)",
-                        description = "Importa grupos, contactos y fotos desde un archivo de respaldo previo",
-                        onClick = onImportBackupClick
+                        title = "Crear archivo de respaldo (.zip)",
+                        description = "Guarda $cardsCount tarjetas, $groupsCount grupos y todas sus fotos en un archivo",
+                        onClick = onExportBackupClick
                     )
                 }
             }
