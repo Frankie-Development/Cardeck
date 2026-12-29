@@ -22,6 +22,7 @@ import kotlinx.serialization.json.Json
 data class BusinessCardEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val groupId: Long,
+    val groupIdsJson: String = "[]",
     val frontImagePath: String? = null,
     val backImagePath: String? = null,
     val accentColorHex: String = "#0F766E",
@@ -32,6 +33,7 @@ data class BusinessCardEntity(
     val emailsJson: String = "[]",
     val websitesJson: String = "[]",
     val socialsJson: String = "[]",
+    val qrCodesJson: String = "[]",
     val address: String = "",
     val notes: String = "",
     val rawFrontText: String = "",
@@ -41,10 +43,13 @@ data class BusinessCardEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 ) {
+    val groupIds: List<Long>
+        get() = decodeLongList(groupIdsJson).ifEmpty { listOf(groupId) }
     val phones: List<String> get() = decodeStringList(phonesJson)
     val emails: List<String> get() = decodeStringList(emailsJson)
     val websites: List<String> get() = decodeStringList(websitesJson)
     val socials: List<String> get() = decodeStringList(socialsJson)
+    val qrCodes: List<String> get() = decodeStringList(qrCodesJson)
 
     val displayTitle: String
         get() = when {
@@ -69,6 +74,7 @@ data class BusinessCardEntity(
         emails.forEach { lines += "Correo: $it" }
         websites.forEach { lines += "Web: $it" }
         socials.forEach { lines += "Red social: $it" }
+        qrCodes.forEach { lines += "QR: $it" }
         if (address.isNotBlank()) lines += "Dirección: $address"
         if (notes.isNotBlank()) lines += "Notas: $notes"
         return lines.joinToString("\n")
@@ -82,6 +88,15 @@ data class BusinessCardEntity(
 
         fun decodeStringList(raw: String): List<String> = try {
             json.decodeFromString<List<String>>(raw)
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        fun encodeLongList(items: List<Long>): String =
+            json.encodeToString(items.distinct())
+
+        fun decodeLongList(raw: String): List<Long> = try {
+            json.decodeFromString<List<Long>>(raw).distinct()
         } catch (_: Exception) {
             emptyList()
         }

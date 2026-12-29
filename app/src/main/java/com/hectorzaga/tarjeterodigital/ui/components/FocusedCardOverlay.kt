@@ -13,12 +13,18 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -33,9 +39,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -58,35 +66,35 @@ import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FlipCameraAndroid
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAddAlt1
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,18 +102,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hectorzaga.tarjeterodigital.data.BusinessCardEntity
 import com.hectorzaga.tarjeterodigital.data.CardGroupEntity
+import com.hectorzaga.tarjeterodigital.ocr.CardQrProcessor
+import com.hectorzaga.tarjeterodigital.ui.model.GroupIconCatalog
 import com.hectorzaga.tarjeterodigital.ui.theme.TarjeteroColors
+import java.io.File
 import kotlin.math.abs
 
 private enum class ContactActionType {
@@ -227,22 +244,37 @@ fun FocusedCardOverlay(
         }
 
         // Zona central de la tarjeta con giro 3D + botón directo para volver a tomar/reemplazar foto
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .padding(horizontal = 22.dp),
             contentAlignment = Alignment.Center
         ) {
+            val showBack = rotationYAnim > 90f
+            val activeAspectRatio = remember(card.frontImagePath, card.backImagePath, showBack) {
+                val primary = if (showBack) card.backImagePath else card.frontImagePath
+                val fallback = if (showBack) card.frontImagePath else card.backImagePath
+                val resolved = primary?.takeIf { File(it).exists() }
+                    ?: fallback?.takeIf { File(it).exists() }
+                readImageAspectRatio(resolved)
+            }
+            val animatedAspectRatio by animateFloatAsState(
+                targetValue = activeAspectRatio,
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                label = "focusedCardAspectRatio"
+            )
+            val availableCardHeight = (maxHeight - 64.dp).coerceAtLeast(120.dp)
+            val fittedCardWidth = minOf(maxWidth, availableCardHeight * animatedAspectRatio)
+
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                val showBack = rotationYAnim > 90f
                 val flatShadowFactor = ((abs(rotationYAnim - 90f) - 70f) / 20f).coerceIn(0f, 1f)
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .width(fittedCardWidth)
                         .pointerInput(Unit) {
                             detectHorizontalDragGestures(
                                 onDragStart = { dragAccumX = 0f },
@@ -271,7 +303,8 @@ fun FocusedCardOverlay(
                             card = card,
                             isBackSide = false,
                             cornerRadius = 22.dp,
-                            showOverlayHeader = false
+                            showOverlayHeader = false,
+                            adaptiveAspectRatio = true
                         )
                     } else {
                         Box(
@@ -284,28 +317,34 @@ fun FocusedCardOverlay(
                                 isBackSide = true,
                                 cornerRadius = 22.dp,
                                 showOverlayHeader = false,
+                                adaptiveAspectRatio = true,
                                 onAddMissingBack = { showPhotoSourceModal = false }
                             )
                         }
                     }
 
-                    // Ícono en la misma tarjeta para volver a tomar foto o reemplazar por imágenes
-                    Surface(
-                        onClick = { showPhotoSourceModal = !isFlipped },
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.62f),
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(10.dp)
-                            .size(38.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.CameraAlt,
-                                contentDescription = if (isFlipped) "Cambiar foto del reverso" else "Cambiar foto del anverso",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
+                    // Ícono en la misma tarjeta para volver a tomar foto o reemplazar por imágenes (solo en modo edición)
+                    if (isEditingInline) {
+                        Surface(
+                            onClick = { showPhotoSourceModal = !isFlipped },
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.62f),
+                            modifier = Modifier
+                                .align(if (showBack) Alignment.TopStart else Alignment.TopEnd)
+                                .padding(10.dp)
+                                .size(38.dp)
+                                .graphicsLayer {
+                                    rotationY = if (showBack) 180f else 0f
+                                }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CameraAlt,
+                                    contentDescription = if (isFlipped) "Cambiar foto del reverso" else "Cambiar foto del anverso",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -437,7 +476,6 @@ fun FocusedCardOverlay(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun InlineEditBottomPanel(
     card: BusinessCardEntity,
@@ -471,12 +509,24 @@ private fun InlineEditBottomPanel(
             if (card.socials.isEmpty()) add("") else addAll(card.socials)
         }
     }
+    val qrCodes = remember(card.id) {
+        mutableStateListOf<String>().apply {
+            if (card.qrCodes.isEmpty()) add("") else addAll(card.qrCodes)
+        }
+    }
     var address by remember(card.id) { mutableStateOf(card.address) }
     var notes by remember(card.id) { mutableStateOf(card.notes) }
-    var selectedGroupId by remember(card.id) { mutableLongStateOf(card.groupId) }
+    val selectedGroupIds = remember(card.id) {
+        mutableStateListOf<Long>().apply {
+            addAll(card.groupIds.filter { it != CardGroupEntity.UNCATEGORIZED_ID })
+        }
+    }
     var groupMenuExpanded by remember { mutableStateOf(false) }
 
-    val selectedGroupName = groups.firstOrNull { it.id == selectedGroupId }?.name ?: "Carpeta"
+    val selectedGroupNames = groups
+        .filter { it.id in selectedGroupIds }
+        .joinToString(", ") { it.name }
+        .ifBlank { "Sin carpeta" }
 
     Surface(
         modifier = modifier,
@@ -489,47 +539,85 @@ private fun InlineEditBottomPanel(
             modifier = Modifier
                 .fillMaxSize()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            // Encabezado con el mismo lineamiento gráfico que ContactBottomPanel
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp, bottom = 8.dp, start = 20.dp, end = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
-                    text = "Editar contacto",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.textPrimary,
-                    fontWeight = FontWeight.Bold
+                Box(
+                    modifier = Modifier
+                        .width(42.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(colors.textMuted.copy(alpha = 0.35f))
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(onClick = onCancel) {
-                        Text("Cancelar", color = colors.textMuted)
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Editar contacto",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Toca la cámara en la tarjeta para cambiar la foto",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Button(
-                        onClick = {
-                            onSave(
-                                card.copy(
-                                    groupId = selectedGroupId,
-                                    fullName = fullName.trim(),
-                                    jobTitle = jobTitle.trim(),
-                                    company = company.trim(),
-                                    phonesJson = BusinessCardEntity.encodeStringList(phones),
-                                    emailsJson = BusinessCardEntity.encodeStringList(emails),
-                                    websitesJson = BusinessCardEntity.encodeStringList(websites),
-                                    socialsJson = BusinessCardEntity.encodeStringList(socials),
-                                    address = address.trim(),
-                                    notes = notes.trim()
-                                )
-                            )
-                        },
-                        colors = TarjeteroColors.filledButtonColors(),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Guardar")
+                        TextButton(
+                            onClick = onCancel,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text("Cancelar", color = colors.textMuted)
+                        }
+                        Button(
+                            onClick = {
+                                val effectiveGroupIds = selectedGroupIds
+                                    .filter { id -> groups.any { it.id == id } }
+                                    .distinct()
+                                    .ifEmpty { listOf(CardGroupEntity.UNCATEGORIZED_ID) }
+                                onSave(
+                                    card.copy(
+                                        groupId = effectiveGroupIds.first(),
+                                        groupIdsJson = BusinessCardEntity.encodeLongList(effectiveGroupIds),
+                                        fullName = fullName.trim(),
+                                        jobTitle = jobTitle.trim(),
+                                        company = company.trim(),
+                                        phonesJson = BusinessCardEntity.encodeStringList(phones),
+                                        emailsJson = BusinessCardEntity.encodeStringList(emails),
+                                        websitesJson = BusinessCardEntity.encodeStringList(websites),
+                                        socialsJson = BusinessCardEntity.encodeStringList(socials),
+                                        qrCodesJson = BusinessCardEntity.encodeStringList(qrCodes),
+                                        address = address.trim(),
+                                        notes = notes.trim()
+                                    )
+                                )
+                            },
+                            colors = TarjeteroColors.filledButtonColors(),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Guardar")
+                        }
                     }
                 }
             }
@@ -539,161 +627,314 @@ private fun InlineEditBottomPanel(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                ExposedDropdownMenuBox(
-                    expanded = groupMenuExpanded,
-                    onExpandedChange = { groupMenuExpanded = !groupMenuExpanded }
-                ) {
-                    OutlinedTextField(
-                        value = selectedGroupName,
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Carpeta") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = groupMenuExpanded) },
-                        colors = TarjeteroColors.outlinedTextFieldColors(),
+                // Selector múltiple de carpetas con checkboxes y el mismo formato de fila elevada
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                    )
-                    ExposedDropdownMenu(
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.surfaceElevated)
+                            .border(
+                                width = 1.dp,
+                                color = if (groupMenuExpanded) colors.accent else colors.outlineGhost,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .clickable { groupMenuExpanded = !groupMenuExpanded }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Folder,
+                            contentDescription = null,
+                            tint = colors.accentContent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (selectedGroupIds.size > 1) "Carpetas (${selectedGroupIds.size})" else "Carpetas",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (groupMenuExpanded) colors.accentContent else colors.textMuted
+                            )
+                            Text(
+                                text = selectedGroupNames,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = if (groupMenuExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = "Seleccionar carpetas",
+                            tint = colors.textMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
                         expanded = groupMenuExpanded,
-                        onDismissRequest = { groupMenuExpanded = false }
+                        onDismissRequest = { groupMenuExpanded = false },
+                        containerColor = colors.surfaceCard
                     ) {
                         groups.forEach { group ->
+                            val isChecked = group.id in selectedGroupIds
+                            val groupAccent = GroupIconCatalog.parseColor(group.accentColorHex, colors.accent)
                             DropdownMenuItem(
-                                text = { Text(group.name) },
+                                text = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Checkbox(
+                                            checked = isChecked,
+                                            onCheckedChange = null,
+                                            colors = CheckboxDefaults.colors(
+                                                checkedColor = colors.accent,
+                                                uncheckedColor = colors.textMuted,
+                                                checkmarkColor = colors.onAccent
+                                            )
+                                        )
+                                        Icon(
+                                            imageVector = GroupIconCatalog.iconFor(group.iconKey),
+                                            contentDescription = null,
+                                            tint = if (isChecked) groupAccent else colors.textMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = group.name,
+                                            color = if (isChecked) colors.textPrimary else colors.textMuted,
+                                            fontWeight = if (isChecked) FontWeight.SemiBold else FontWeight.Normal
+                                        )
+                                    }
+                                },
                                 onClick = {
-                                    selectedGroupId = group.id
-                                    groupMenuExpanded = false
+                                    if (isChecked) {
+                                        selectedGroupIds.remove(group.id)
+                                    } else {
+                                        selectedGroupIds.add(group.id)
+                                    }
                                 }
                             )
                         }
                     }
                 }
 
-                OutlinedTextField(
+                EditableContactRow(
+                    icon = Icons.Rounded.Person,
+                    label = "Nombre",
                     value = fullName,
                     onValueChange = { fullName = it },
-                    label = { Text("Nombre completo") },
-                    singleLine = true,
-                    colors = TarjeteroColors.outlinedTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
+                    placeholder = "Agregar nombre completo"
                 )
-                OutlinedTextField(
+                EditableContactRow(
+                    icon = Icons.Rounded.Badge,
+                    label = "Cargo",
                     value = jobTitle,
                     onValueChange = { jobTitle = it },
-                    label = { Text("Cargo") },
-                    singleLine = true,
-                    colors = TarjeteroColors.outlinedTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
+                    placeholder = "Agregar cargo o puesto"
                 )
-                OutlinedTextField(
+                EditableContactRow(
+                    icon = Icons.Rounded.Business,
+                    label = "Empresa",
                     value = company,
                     onValueChange = { company = it },
-                    label = { Text("Empresa") },
-                    singleLine = true,
-                    colors = TarjeteroColors.outlinedTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
+                    placeholder = "Agregar empresa u organización"
                 )
 
-                RepeatableFieldSection(
-                    title = "Teléfonos",
+                RepeatableContactEditSection(
+                    icon = Icons.Rounded.Call,
+                    itemLabel = "Teléfono",
                     addLabel = "Agregar teléfono",
                     values = phones,
                     placeholder = "Ej. +51 999 888 777"
                 )
-                RepeatableFieldSection(
-                    title = "Correos",
+                RepeatableContactEditSection(
+                    icon = Icons.Rounded.Email,
+                    itemLabel = "Correo",
                     addLabel = "Agregar correo",
                     values = emails,
                     placeholder = "Ej. contacto@empresa.com"
                 )
-                RepeatableFieldSection(
-                    title = "Sitios web",
+                RepeatableContactEditSection(
+                    icon = Icons.Rounded.Language,
+                    itemLabel = "Sitio web",
                     addLabel = "Agregar web",
                     values = websites,
                     placeholder = "Ej. www.empresa.com"
                 )
-                RepeatableFieldSection(
-                    title = "Redes sociales",
+                RepeatableContactEditSection(
+                    icon = Icons.Rounded.AlternateEmail,
+                    itemLabel = "Red social",
                     addLabel = "Agregar red social",
                     values = socials,
                     placeholder = "Ej. @usuario o linkedin.com/in/..."
                 )
 
-                OutlinedTextField(
+                EditableContactRow(
+                    icon = Icons.Rounded.LocationOn,
+                    label = "Dirección",
                     value = address,
                     onValueChange = { address = it },
-                    label = { Text("Dirección") },
-                    maxLines = 2,
-                    colors = TarjeteroColors.outlinedTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
+                    placeholder = "Agregar dirección",
+                    singleLine = false,
+                    maxLines = 2
                 )
-                OutlinedTextField(
+                EditableContactRow(
+                    icon = Icons.AutoMirrored.Rounded.Notes,
+                    label = "Notas",
                     value = notes,
                     onValueChange = { notes = it },
-                    label = { Text("Notas") },
-                    maxLines = 3,
-                    colors = TarjeteroColors.outlinedTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
+                    placeholder = "Agregar notas adicionales",
+                    singleLine = false,
+                    maxLines = 3
                 )
-                Spacer(modifier = Modifier.height(12.dp))
+
+                RepeatableContactEditSection(
+                    icon = Icons.Rounded.QrCode2,
+                    itemLabel = "Código QR",
+                    addLabel = "Agregar QR",
+                    values = qrCodes,
+                    placeholder = "Enlace o contenido del QR"
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }
 }
 
 @Composable
-private fun RepeatableFieldSection(
-    title: String,
+private fun EditableContactRow(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    singleLine: Boolean = true,
+    maxLines: Int = 1,
+    onRemove: (() -> Unit)? = null
+) {
+    val colors = TarjeteroColors.current
+    var isFocused by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.surfaceElevated)
+            .border(
+                width = 1.dp,
+                color = if (isFocused) colors.accent else colors.outlineGhost,
+                shape = RoundedCornerShape(12.dp)
+            )
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = colors.accentContent,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isFocused) colors.accentContent else colors.textMuted
+            )
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = singleLine,
+                maxLines = if (singleLine) 1 else maxLines,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Medium
+                ),
+                cursorBrush = SolidColor(colors.accentContent),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp)
+                    .onFocusChanged { isFocused = it.isFocused },
+                decorationBox = { innerTextField ->
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        if (value.isEmpty()) {
+                            Text(
+                                text = placeholder,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textMuted.copy(alpha = 0.65f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        innerTextField()
+                    }
+                }
+            )
+        }
+        if (onRemove != null) {
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Quitar $label",
+                    tint = colors.textMuted,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RepeatableContactEditSection(
+    icon: ImageVector,
+    itemLabel: String,
     addLabel: String,
     values: MutableList<String>,
     placeholder: String
 ) {
     val colors = TarjeteroColors.current
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                color = colors.textPrimary,
-                fontWeight = FontWeight.Medium
-            )
-            TextButton(
-                onClick = { values.add("") },
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(addLabel, style = MaterialTheme.typography.labelMedium)
-            }
-        }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         values.forEachIndexed { index, item ->
-            OutlinedTextField(
+            EditableContactRow(
+                icon = icon,
+                label = if (values.size > 1) "$itemLabel ${index + 1}" else itemLabel,
                 value = item,
                 onValueChange = { values[index] = it },
-                placeholder = { Text(placeholder, color = colors.textMuted) },
-                singleLine = true,
-                trailingIcon = if (values.size > 1) {
-                    {
-                        IconButton(onClick = { values.removeAt(index) }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Quitar campo",
-                                tint = colors.textMuted,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                } else null,
-                colors = TarjeteroColors.outlinedTextFieldColors(),
-                modifier = Modifier.fillMaxWidth()
+                placeholder = placeholder,
+                onRemove = if (values.size > 1) {
+                    { values.removeAt(index) }
+                } else null
+            )
+        }
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .clickable { values.add("") }
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = null,
+                tint = colors.accentContent,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = addLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.accentContent,
+                fontWeight = FontWeight.Medium
             )
         }
     }
@@ -953,6 +1194,40 @@ private fun ContactBottomPanel(
                         }
                     }
 
+                    // Fila horizontal de códigos QR regenerados y clickeables al final del panel
+                    if (card.qrCodes.isNotEmpty()) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = colors.outlineGhost)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.QrCode2,
+                                contentDescription = null,
+                                tint = colors.accentContent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (card.qrCodes.size > 1) "Códigos QR (${card.qrCodes.size})" else "Código QR",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(card.qrCodes, key = { it }) { qrValue ->
+                                RegeneratedQrTile(
+                                    qrValue = qrValue,
+                                    onClick = { launchQrAction(context, qrValue, onCopyText) },
+                                    onLongClick = { onCopyText("QR", qrValue) }
+                                )
+                            }
+                        }
+                    }
+
                     Spacer(modifier = Modifier.height(16.dp))
                 }
             }
@@ -1065,6 +1340,130 @@ private fun ContactTextRow(
             Text(value, style = MaterialTheme.typography.bodyMedium, color = colors.textPrimary, fontWeight = FontWeight.Medium)
         }
         Icon(Icons.Rounded.ContentCopy, contentDescription = "Copiar $label", tint = colors.textMuted.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RegeneratedQrTile(
+    qrValue: String,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val colors = TarjeteroColors.current
+    val qrBitmap = remember(qrValue) { CardQrProcessor.generateQrBitmap(qrValue, sizePx = 280) }
+    val label = remember(qrValue) { CardQrProcessor.labelForQr(qrValue) }
+    val preview = remember(qrValue) { CardQrProcessor.previewForQr(qrValue) }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = colors.surfaceElevated,
+        border = BorderStroke(1.dp, colors.outlineGhost),
+        modifier = Modifier
+            .width(122.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(92.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.White)
+                    .padding(6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (qrBitmap != null) {
+                    Image(
+                        bitmap = qrBitmap.asImageBitmap(),
+                        contentDescription = "Código QR: $label",
+                        contentScale = ContentScale.Fit,
+                        filterQuality = FilterQuality.None,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.QrCode2,
+                        contentDescription = null,
+                        tint = Color(0xFF111827),
+                        modifier = Modifier.size(48.dp)
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Icon(
+                    imageVector = Icons.Rounded.OpenInNew,
+                    contentDescription = null,
+                    tint = colors.accentContent,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+            Text(
+                text = preview,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+private fun launchQrAction(
+    context: Context,
+    rawQr: String,
+    onCopyText: (String, String) -> Unit
+) {
+    val trimmed = rawQr.trim()
+    val lower = trimmed.lowercase()
+    when {
+        lower.startsWith("http://") || lower.startsWith("https://") -> {
+            val opened = runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(trimmed)))
+            }.isSuccess
+            if (!opened) onCopyText("QR", trimmed)
+        }
+        lower.startsWith("www.") -> {
+            val opened = runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://$trimmed")))
+            }.isSuccess
+            if (!opened) onCopyText("QR", trimmed)
+        }
+        lower.startsWith("mailto:") -> {
+            val opened = runCatching {
+                context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse(trimmed)))
+            }.isSuccess
+            if (!opened) onCopyText("QR", trimmed)
+        }
+        lower.startsWith("tel:") -> {
+            val opened = runCatching {
+                context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse(trimmed)))
+            }.isSuccess
+            if (!opened) onCopyText("QR", trimmed)
+        }
+        else -> {
+            onCopyText("QR", trimmed)
+        }
     }
 }
 

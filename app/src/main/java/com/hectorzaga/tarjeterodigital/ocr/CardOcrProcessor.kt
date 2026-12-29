@@ -13,12 +13,13 @@ import java.io.File
 data class CardOcrResult(
     val rawFrontText: String,
     val rawBackText: String,
-    val parsed: ParsedCardInfo
+    val parsed: ParsedCardInfo,
+    val qrCodes: List<String> = emptyList()
 )
 
 /**
  * Motor de reconocimiento de texto en dispositivo usando Google ML Kit Text Recognition
- * (misma familia de modelos OCR usada por Google Lens).
+ * (misma familia de modelos OCR usada por Google Lens) y detección de códigos QR.
  */
 class CardOcrProcessor(private val context: Context) {
 
@@ -33,10 +34,15 @@ class CardOcrProcessor(private val context: Context) {
         val frontText = extractTextFromPath(frontPath)
         val backText = extractTextFromPath(backPath)
         val parsed = CardTextParser.parse(frontText, backText)
+        val qrCodes = (CardQrProcessor.extractQrCodes(frontPath) + CardQrProcessor.extractQrCodes(backPath))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
         CardOcrResult(
             rawFrontText = frontText,
             rawBackText = backText,
-            parsed = parsed
+            parsed = parsed,
+            qrCodes = qrCodes
         )
     }
 

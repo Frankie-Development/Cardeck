@@ -187,7 +187,7 @@ private fun CardSideSlot(
                     AsyncImage(
                         model = uri,
                         contentDescription = label,
-                        contentScale = ContentScale.Crop,
+                        contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .fillMaxSize()
                             .clip(RoundedCornerShape(14.dp))

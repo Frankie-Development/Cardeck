@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -48,6 +49,7 @@ import com.hectorzaga.tarjeterodigital.data.BusinessCardEntity
 import com.hectorzaga.tarjeterodigital.ui.model.Cascade3DSettings
 import com.hectorzaga.tarjeterodigital.ui.theme.TarjeteroColors
 import kotlinx.coroutines.launch
+import java.io.File
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
@@ -137,7 +139,9 @@ fun CardCascade3D(
             }
     ) {
         val horizontalPadding = 20.dp
-        val cardWidthPx = with(density) { (maxWidth - horizontalPadding * 2).toPx() }
+        val availableWidthDp = (maxWidth - horizontalPadding * 2).coerceAtLeast(120.dp)
+        val maxCardHeightDp = (maxHeight * 0.48f).coerceAtLeast(200.dp)
+        val cardWidthPx = with(density) { availableWidthDp.toPx() }
         val cardHeightPx = cardWidthPx / BUSINESS_CARD_ASPECT_RATIO
         val stepPx = with(density) { settings.cardSpacingDp.dp.toPx() }
         val topPaddingPx = with(density) { 18.dp.toPx() }
@@ -152,11 +156,19 @@ fun CardCascade3D(
                 .padding(horizontal = horizontalPadding)
         ) {
             cards.forEachIndexed { index, card ->
+                val cardAspect = remember(card.frontImagePath, card.backImagePath) {
+                    val resolved = card.frontImagePath?.takeIf { File(it).exists() }
+                        ?: card.backImagePath?.takeIf { File(it).exists() }
+                    readImageAspectRatio(resolved)
+                }
+                val fittedCardWidthDp = minOf(availableWidthDp, maxCardHeightDp * cardAspect)
+
                 if (n == 1) {
                     // Una sola tarjeta: centrada en la parte superior con la inclinación base
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .align(Alignment.TopCenter)
+                            .width(fittedCardWidthDp)
                             .zIndex(1f)
                             .graphicsLayer {
                                 translationY = topPaddingPx
@@ -177,7 +189,8 @@ fun CardCascade3D(
                         BusinessCardFace(
                             card = card,
                             isBackSide = false,
-                            showOverlayHeader = card.frontImagePath.isNullOrBlank()
+                            showOverlayHeader = card.frontImagePath.isNullOrBlank(),
+                            adaptiveAspectRatio = true
                         )
                     }
                     return@forEachIndexed
@@ -243,7 +256,8 @@ fun CardCascade3D(
 
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .width(fittedCardWidthDp)
                         .zIndex(zOrder)
                         .graphicsLayer {
                             translationY = yOffsetPx
@@ -286,7 +300,8 @@ fun CardCascade3D(
                     BusinessCardFace(
                         card = card,
                         isBackSide = false,
-                        showOverlayHeader = !isFocusedCard || card.frontImagePath.isNullOrBlank()
+                        showOverlayHeader = !isFocusedCard || card.frontImagePath.isNullOrBlank(),
+                        adaptiveAspectRatio = true
                     )
                 }
             }

@@ -1,6 +1,7 @@
 package com.hectorzaga.tarjeterodigital.ui.components
 
 import android.graphics.BitmapFactory
+import androidx.exifinterface.media.ExifInterface
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -46,15 +47,32 @@ import java.io.File
 
 const val BUSINESS_CARD_ASPECT_RATIO = 1.62f
 
-private fun readImageAspectRatio(path: String?): Float {
+internal fun readImageAspectRatio(path: String?): Float {
     if (path.isNullOrBlank()) return BUSINESS_CARD_ASPECT_RATIO
     val file = File(path)
     if (!file.exists()) return BUSINESS_CARD_ASPECT_RATIO
     return runCatching {
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, opts)
-        if (opts.outWidth > 0 && opts.outHeight > 0) {
-            (opts.outWidth.toFloat() / opts.outHeight.toFloat()).coerceIn(0.65f, 2.35f)
+        var width = opts.outWidth
+        var height = opts.outHeight
+        if (width > 0 && height > 0) {
+            val orientation = runCatching {
+                ExifInterface(path).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+            if (orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+                orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
+                orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
+                orientation == ExifInterface.ORIENTATION_TRANSVERSE
+            ) {
+                val tmp = width
+                width = height
+                height = tmp
+            }
+            (width.toFloat() / height.toFloat()).coerceIn(0.55f, 2.5f)
         } else {
             BUSINESS_CARD_ASPECT_RATIO
         }
@@ -68,18 +86,24 @@ fun BusinessCardFace(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 20.dp,
     showOverlayHeader: Boolean = false,
-    adaptiveAspectRatio: Boolean = false,
+    adaptiveAspectRatio: Boolean = true,
     onAddMissingBack: (() -> Unit)? = null,
     onRetakePhoto: (() -> Unit)? = null
 ) {
     val imagePath = if (isBackSide) card.backImagePath else card.frontImagePath
+    val otherSidePath = if (isBackSide) card.frontImagePath else card.backImagePath
     val hasImage = !imagePath.isNullOrBlank() && File(imagePath).exists()
+    val hasOtherImage = !otherSidePath.isNullOrBlank() && File(otherSidePath).exists()
     val accent = GroupIconCatalog.parseColor(card.accentColorHex, Color(0xFF0F766E))
     val shape = RoundedCornerShape(cornerRadius)
 
-    val aspectRatio = remember(imagePath, adaptiveAspectRatio, hasImage) {
-        if (adaptiveAspectRatio && hasImage) {
-            readImageAspectRatio(imagePath)
+    val aspectRatio = remember(imagePath, otherSidePath, adaptiveAspectRatio, hasImage, hasOtherImage) {
+        if (adaptiveAspectRatio) {
+            when {
+                hasImage -> readImageAspectRatio(imagePath)
+                hasOtherImage -> readImageAspectRatio(otherSidePath)
+                else -> BUSINESS_CARD_ASPECT_RATIO
+            }
         } else {
             BUSINESS_CARD_ASPECT_RATIO
         }
@@ -90,7 +114,7 @@ fun BusinessCardFace(
             .fillMaxWidth()
             .aspectRatio(aspectRatio),
         shape = shape,
-        color = accent,
+        color = if (hasImage) Color.Transparent else accent,
         border = BorderStroke(
             width = 1.dp,
             brush = Brush.linearGradient(

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -77,7 +78,6 @@ import com.hectorzaga.tarjeterodigital.data.BusinessCardEntity
 import com.hectorzaga.tarjeterodigital.data.CardGroupEntity
 import com.hectorzaga.tarjeterodigital.ui.components.AddCardSheet
 import com.hectorzaga.tarjeterodigital.ui.components.CardCascade3D
-import com.hectorzaga.tarjeterodigital.ui.components.EditCardDialog
 import com.hectorzaga.tarjeterodigital.ui.components.FocusedCardOverlay
 import com.hectorzaga.tarjeterodigital.ui.components.GroupEditorDialog
 import com.hectorzaga.tarjeterodigital.ui.components.PerspectiveSettingsSheet
@@ -227,7 +227,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
     ) { uri ->
         if (uri != null) {
             pendingFrontUri = uri
-            pendingFrontAutoCrop = true
+            pendingFrontAutoCrop = false
         }
     }
 
@@ -236,7 +236,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
     ) { uri ->
         if (uri != null) {
             pendingBackUri = uri
-            pendingBackAutoCrop = true
+            pendingBackAutoCrop = false
         }
     }
 
@@ -249,7 +249,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                 cardId = targetId,
                 isFront = true,
                 uri = uri,
-                applyAutoCrop = true
+                applyAutoCrop = false
             )
         }
     }
@@ -263,7 +263,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                 cardId = targetId,
                 isFront = false,
                 uri = uri,
-                applyAutoCrop = true
+                applyAutoCrop = false
             )
         }
     }
@@ -434,7 +434,8 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                         if (state.groups.isNotEmpty()) {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 itemsIndexed(state.groups, key = { _, g -> g.id }) { index, group ->
                                     val isSelected = !isGlobalSearch && index == pagerState.currentPage
@@ -449,6 +450,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                                             color = if (isSelected) accent else colors.outlineGhost
                                         ),
                                         modifier = Modifier
+                                            .height(38.dp)
                                             .clip(RoundedCornerShape(16.dp))
                                             .combinedClickable(
                                                 onClick = {
@@ -468,7 +470,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                                             )
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                            modifier = Modifier.padding(horizontal = 14.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
@@ -512,10 +514,11 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                                             onClick = { showReorderGroupsDialog = true },
                                             shape = RoundedCornerShape(16.dp),
                                             color = colors.surfaceCard,
-                                            border = BorderStroke(1.dp, colors.outlineGhost)
+                                            border = BorderStroke(1.dp, colors.outlineGhost),
+                                            modifier = Modifier.height(38.dp)
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                                modifier = Modifier.padding(horizontal = 14.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
@@ -655,15 +658,33 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         FocusedCardOverlay(
                             card = focusedCard,
+                            groups = state.normalGroups,
                             isFlipped = state.isCardFlipped,
                             onClose = viewModel::clearFocus,
                             onToggleFlip = viewModel::toggleFlip,
                             onToggleFavorite = { viewModel.toggleFavorite(focusedCard) },
-                            onEditCard = { editingCardId = focusedCard.id },
+                            onSaveCard = { updated -> viewModel.updateCard(updated) },
                             onDeleteCard = { deletingCard = focusedCard },
                             onReRunOcr = { viewModel.reRunOcr(focusedCard.id) },
-                            onAddOrReplaceBack = {
-                                launchDocumentScanner(pageLimit = 1, target = ScanTarget.ATTACH_BACK_TO_FOCUSED)
+                            onRetakeFrontPhoto = {
+                                editingCardId = focusedCard.id
+                                launchDocumentScanner(pageLimit = 1, target = ScanTarget.EDIT_CARD_FRONT)
+                            },
+                            onPickFrontGallery = {
+                                editingCardId = focusedCard.id
+                                editFrontGalleryLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            onRetakeBackPhoto = {
+                                editingCardId = focusedCard.id
+                                launchDocumentScanner(pageLimit = 1, target = ScanTarget.EDIT_CARD_BACK)
+                            },
+                            onPickBackGallery = {
+                                editingCardId = focusedCard.id
+                                editBackGalleryLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
                             },
                             onCopyFeedback = { msg -> viewModel.showMessage(msg) }
                         )
@@ -791,40 +812,6 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                 onDelete = {
                     viewModel.deleteGroup(group)
                     editingGroup = null
-                }
-            )
-        }
-
-        val editingCard = editingCardId?.let { id -> state.allCards.firstOrNull { it.id == id } }
-        editingCard?.let { card ->
-            val selectableGroups = if (card.groupId == CardGroupEntity.UNCATEGORIZED_ID) {
-                listOf(CardGroupEntity.uncategorized()) + state.normalGroups
-            } else {
-                state.normalGroups
-            }
-            EditCardDialog(
-                card = card,
-                groups = selectableGroups,
-                onReplaceFrontScan = {
-                    launchDocumentScanner(pageLimit = 1, target = ScanTarget.EDIT_CARD_FRONT)
-                },
-                onReplaceFrontGallery = {
-                    editFrontGalleryLauncher.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
-                },
-                onReplaceBackScan = {
-                    launchDocumentScanner(pageLimit = 1, target = ScanTarget.EDIT_CARD_BACK)
-                },
-                onReplaceBackGallery = {
-                    editBackGalleryLauncher.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
-                },
-                onDismiss = { editingCardId = null },
-                onSave = { updated ->
-                    viewModel.updateCard(updated)
-                    editingCardId = null
                 }
             )
         }

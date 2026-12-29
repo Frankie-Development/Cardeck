@@ -36,6 +36,7 @@ data class BackupGroup(
 @Serializable
 data class BackupCard(
     val groupId: Long,
+    val groupIdsJson: String = "[]",
     val frontImageEntry: String? = null,
     val backImageEntry: String? = null,
     val accentColorHex: String = "#0F766E",
@@ -46,6 +47,7 @@ data class BackupCard(
     val emailsJson: String = "[]",
     val websitesJson: String = "[]",
     val socialsJson: String = "[]",
+    val qrCodesJson: String = "[]",
     val address: String = "",
     val notes: String = "",
     val rawFrontText: String = "",
@@ -79,7 +81,7 @@ class TarjeteroBackupManager(
 
     suspend fun exportToUri(targetUri: Uri, cards: List<BusinessCardEntity>): BackupSummary =
         withContext(Dispatchers.IO) {
-            val hasUncategorized = cards.any { it.groupId == CardGroupEntity.UNCATEGORIZED_ID }
+            val hasUncategorized = cards.any { CardGroupEntity.UNCATEGORIZED_ID in it.groupIds }
             val groups = dao.getGroupsSnapshot()
                 .filter { !it.isUncategorized || hasUncategorized }
             val backupGroups = groups.map {
@@ -114,6 +116,7 @@ class TarjeteroBackupManager(
 
                 BackupCard(
                     groupId = card.groupId,
+                    groupIdsJson = card.groupIdsJson,
                     frontImageEntry = frontEntry,
                     backImageEntry = backEntry,
                     accentColorHex = card.accentColorHex,
@@ -124,6 +127,7 @@ class TarjeteroBackupManager(
                     emailsJson = card.emailsJson,
                     websitesJson = card.websitesJson,
                     socialsJson = card.socialsJson,
+                    qrCodesJson = card.qrCodesJson,
                     address = card.address,
                     notes = card.notes,
                     rawFrontText = card.rawFrontText,
@@ -234,12 +238,18 @@ class TarjeteroBackupManager(
             var importedCards = 0
             for (bc in payload.cards) {
                 val targetGroupId = oldToNewGroupId[bc.groupId] ?: fallbackGroupId
+                val mappedGroupIds = BusinessCardEntity.decodeLongList(bc.groupIdsJson)
+                    .mapNotNull { oldToNewGroupId[it] }
+                    .distinct()
+                    .ifEmpty { listOf(targetGroupId) }
+                val primaryGroupId = mappedGroupIds.first()
                 val frontPath = bc.frontImageEntry?.let { extractedImages[it]?.absolutePath }
                 val backPath = bc.backImageEntry?.let { extractedImages[it]?.absolutePath }
 
                 dao.insertCard(
                     BusinessCardEntity(
-                        groupId = targetGroupId,
+                        groupId = primaryGroupId,
+                        groupIdsJson = BusinessCardEntity.encodeLongList(mappedGroupIds),
                         frontImagePath = frontPath,
                         backImagePath = backPath,
                         accentColorHex = bc.accentColorHex,
@@ -250,6 +260,7 @@ class TarjeteroBackupManager(
                         emailsJson = bc.emailsJson,
                         websitesJson = bc.websitesJson,
                         socialsJson = bc.socialsJson,
+                        qrCodesJson = bc.qrCodesJson,
                         address = bc.address,
                         notes = bc.notes,
                         rawFrontText = bc.rawFrontText,

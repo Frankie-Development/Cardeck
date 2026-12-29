@@ -301,7 +301,7 @@ private fun EditableCardImageSlot(
                     AsyncImage(
                         model = File(imagePath!!),
                         contentDescription = label,
-                        contentScale = ContentScale.Crop,
+                        contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .fillMaxSize()
                             .clip(RoundedCornerShape(12.dp))

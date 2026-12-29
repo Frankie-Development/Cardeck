@@ -87,7 +87,18 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
         val processing = values[7] as Pair<Boolean, String>
         val snackbar = values[8] as String?
 
-        val cardsGrouped = cards.groupBy { it.groupId }
+        val validGroupIds = rawGroups.map { it.id }.toSet()
+        val cardsGrouped = buildMap<Long, MutableList<BusinessCardEntity>> {
+            for (card in cards) {
+                val assigned = card.groupIds.filter {
+                    it == CardGroupEntity.UNCATEGORIZED_ID || it in validGroupIds
+                }
+                val effectiveIds = assigned.ifEmpty { listOf(CardGroupEntity.UNCATEGORIZED_ID) }
+                for (gid in effectiveIds.distinct()) {
+                    getOrPut(gid) { mutableListOf() }.add(card)
+                }
+            }
+        }
         val normalGroups = rawGroups
             .filterNot { it.isUncategorized }
             .sortedWith(compareBy<CardGroupEntity> { it.sortOrder }.thenBy { it.createdAt })
@@ -315,14 +326,40 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
                 _snackbarMessage.value = "Debe existir al menos una carpeta"
                 return@launch
             }
-            val cardsInGroup = uiState.value.allCards.filter { it.groupId == group.id }
+            val cardsInGroup = uiState.value.allCards.filter { card ->
+                card.groupId == group.id || group.id in card.groupIds
+            }
             var movedCount = 0
             if (cardsInGroup.isNotEmpty()) {
-                dao.insertGroupIfAbsent(CardGroupEntity.uncategorized())
-                movedCount = dao.moveCardsToGroup(
-                    fromGroupId = group.id,
-                    toGroupId = CardGroupEntity.UNCATEGORIZED_ID
-                )
+                val now = System.currentTimeMillis()
+                var ensuredUncategorized = false
+                for (card in cardsInGroup) {
+                    val remaining = card.groupIds.filter {
+                        it != group.id && it != CardGroupEntity.UNCATEGORIZED_ID
+                    }
+                    if (remaining.isNotEmpty()) {
+                        dao.updateCard(
+                            card.copy(
+                                groupId = remaining.first(),
+                                groupIdsJson = BusinessCardEntity.encodeLongList(remaining),
+                                updatedAt = now
+                            )
+                        )
+                    } else {
+                        if (!ensuredUncategorized) {
+                            dao.insertGroupIfAbsent(CardGroupEntity.uncategorized())
+                            ensuredUncategorized = true
+                        }
+                        dao.updateCard(
+                            card.copy(
+                                groupId = CardGroupEntity.UNCATEGORIZED_ID,
+                                groupIdsJson = BusinessCardEntity.encodeLongList(listOf(CardGroupEntity.UNCATEGORIZED_ID)),
+                                updatedAt = now
+                            )
+                        )
+                        movedCount++
+                    }
+                }
             }
             dao.deleteGroup(group)
             _snackbarMessage.value = if (movedCount > 0) {
@@ -368,6 +405,7 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
                 val parsed = ocrResult.parsed
                 val newCard = BusinessCardEntity(
                     groupId = groupId,
+                    groupIdsJson = BusinessCardEntity.encodeLongList(listOf(groupId)),
                     frontImagePath = frontPath,
                     backImagePath = backPath,
                     accentColorHex = accentHex,
@@ -378,6 +416,7 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
                     emailsJson = BusinessCardEntity.encodeStringList(parsed.emails),
                     websitesJson = BusinessCardEntity.encodeStringList(parsed.websites),
                     socialsJson = BusinessCardEntity.encodeStringList(parsed.socials),
+                    qrCodesJson = BusinessCardEntity.encodeStringList(ocrResult.qrCodes),
                     address = parsed.address,
                     rawFrontText = ocrResult.rawFrontText,
                     rawBackText = ocrResult.rawBackText
@@ -448,6 +487,7 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
                     emailsJson = BusinessCardEntity.encodeStringList((card.emails + parsed.emails).distinct()),
                     websitesJson = BusinessCardEntity.encodeStringList((card.websites + parsed.websites).distinct()),
                     socialsJson = BusinessCardEntity.encodeStringList((card.socials + parsed.socials).distinct()),
+                    qrCodesJson = BusinessCardEntity.encodeStringList((card.qrCodes + ocr.qrCodes).distinct()),
                     address = card.address.ifBlank { parsed.address },
                     rawFrontText = ocr.rawFrontText,
                     rawBackText = ocr.rawBackText,
@@ -479,6 +519,7 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
                         emailsJson = BusinessCardEntity.encodeStringList(parsed.emails.ifEmpty { card.emails }),
                         websitesJson = BusinessCardEntity.encodeStringList(parsed.websites.ifEmpty { card.websites }),
                         socialsJson = BusinessCardEntity.encodeStringList(parsed.socials.ifEmpty { card.socials }),
+                        qrCodesJson = BusinessCardEntity.encodeStringList((ocr.qrCodes + card.qrCodes).distinct()),
                         address = parsed.address.ifBlank { card.address },
                         rawFrontText = ocr.rawFrontText,
                         rawBackText = ocr.rawBackText,
@@ -494,6 +535,11 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun updateCard(updated: BusinessCardEntity) {
         viewModelScope.launch {
+            if (updated.groupId == CardGroupEntity.UNCATEGORIZED_ID ||
+                CardGroupEntity.UNCATEGORIZED_ID in updated.groupIds
+            ) {
+                dao.insertGroupIfAbsent(CardGroupEntity.uncategorized())
+            }
             dao.updateCard(updated.copy(updatedAt = System.currentTimeMillis()))
             _snackbarMessage.value = "Contacto actualizado"
         }
