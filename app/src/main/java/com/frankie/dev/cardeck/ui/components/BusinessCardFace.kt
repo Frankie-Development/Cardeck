@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.frankie.dev.cardeck.data.BusinessCardEntity
 import com.frankie.dev.cardeck.ui.model.GroupIconCatalog
+import com.frankie.dev.cardeck.ui.theme.CardeckColors
 import java.io.File
 
 const val BUSINESS_CARD_ASPECT_RATIO = 1.62f
@@ -269,7 +270,10 @@ fun BusinessCardFace(
                         )
                         if (onAddMissingBack != null) {
                             Spacer(modifier = Modifier.height(10.dp))
-                            FilledTonalButton(onClick = onAddMissingBack) {
+                            FilledTonalButton(
+                                onClick = onAddMissingBack,
+                                colors = CardeckColors.tonalButtonColors()
+                            ) {
                                 Icon(
                                     imageVector = Icons.Rounded.AddAPhoto,
                                     contentDescription = null,
