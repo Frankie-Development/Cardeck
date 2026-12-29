@@ -57,7 +57,19 @@ object CardAutoCropper {
         val bitmap = loadOrientedBitmap(context, uri) ?: return null
         val cropped = autoCropCard(bitmap)
         if (cropped != bitmap) bitmap.recycle()
-        return cropped
+        val horizontal = ensureLandscapeCard(cropped)
+        if (horizontal != cropped) cropped.recycle()
+        return horizontal
+    }
+
+    /**
+     * Si la tarjeta recortada quedó en vertical (por ejemplo al fotografiarla en retrato),
+     * la gira automáticamente 90° para que encaje en horizontal dentro del tarjetero.
+     */
+    private fun ensureLandscapeCard(source: Bitmap): Bitmap {
+        if (source.height <= source.width * 1.12f) return source
+        val matrix = Matrix().apply { postRotate(-90f) }
+        return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
     }
 
     /**
@@ -170,10 +182,23 @@ object CardAutoCropper {
         val cw = finalRect[2]
         val ch = finalRect[3]
 
-        if (x == 0 && y == 0 && cw == srcW && ch == srcH) {
-            return source
+        val cropped = if (x == 0 && y == 0 && cw == srcW && ch == srcH) {
+            source
+        } else {
+            Bitmap.createBitmap(source, x, y, cw, ch)
         }
-        return Bitmap.createBitmap(source, x, y, cw, ch)
+
+        // Si la tarjeta recortada quedó vertical (p. ej. fotografiada a lo largo con el teléfono en vertical),
+        // girarla automáticamente 90° para que quede en formato horizontal de tarjeta de presentación.
+        if (cropped.height > cropped.width * 1.12f) {
+            val matrix = Matrix().apply { postRotate(90f) }
+            val landscape = Bitmap.createBitmap(cropped, 0, 0, cropped.width, cropped.height, matrix, true)
+            if (landscape != cropped && cropped != source) {
+                cropped.recycle()
+            }
+            return landscape
+        }
+        return cropped
     }
 
     fun extractAccentColorHex(filePath: String?): String {

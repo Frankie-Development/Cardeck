@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -32,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hectorzaga.tarjeterodigital.ui.model.Cascade3DSettings
+import com.hectorzaga.tarjeterodigital.ui.theme.TarjeteroColors
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -43,12 +45,14 @@ fun PerspectiveSettingsSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val colors = TarjeteroColors.current
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        scrimColor = Color.Black.copy(alpha = 0.12f),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f)
+        scrimColor = Color.Black.copy(alpha = 0.14f),
+        containerColor = colors.surfaceCard.copy(alpha = 0.96f),
+        contentColor = colors.textPrimary
     ) {
         Column(
             modifier = Modifier
@@ -70,18 +74,19 @@ fun PerspectiveSettingsSheet(
                     Icon(
                         imageVector = Icons.Rounded.ViewInAr,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
+                        tint = colors.accentContent
                     )
                     Column {
                         Text(
                             text = "Perspectiva 3D",
                             style = MaterialTheme.typography.titleMedium,
+                            color = colors.textPrimary,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = "Los cambios se ven en vivo detrás del panel",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = colors.textMuted
                         )
                     }
                 }
@@ -89,13 +94,19 @@ fun PerspectiveSettingsSheet(
                     Icon(
                         imageVector = Icons.Rounded.RestartAlt,
                         contentDescription = null,
+                        tint = colors.accentContent,
                         modifier = Modifier.size(16.dp)
                     )
-                    Text("Restablecer")
+                    Text("Restablecer", color = colors.accentContent)
                 }
             }
 
-            // Presets rápidos
+            val chipColors = FilterChipDefaults.filterChipColors(
+                labelColor = colors.textPrimary,
+                selectedContainerColor = colors.accentSoft,
+                selectedLabelColor = colors.accentContent
+            )
+
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(vertical = 2.dp)
@@ -104,28 +115,32 @@ fun PerspectiveSettingsSheet(
                     FilterChip(
                         selected = settings == Cascade3DSettings.PRESET_FLAT,
                         onClick = { onSettingsChange(Cascade3DSettings.PRESET_FLAT) },
-                        label = { Text("Wallet Plano") }
+                        label = { Text("Wallet Plano") },
+                        colors = chipColors
                     )
                 }
                 item {
                     FilterChip(
                         selected = settings == Cascade3DSettings.PRESET_SOFT_3D,
                         onClick = { onSettingsChange(Cascade3DSettings.PRESET_SOFT_3D) },
-                        label = { Text("3D Suave") }
+                        label = { Text("3D Suave") },
+                        colors = chipColors
                     )
                 }
                 item {
                     FilterChip(
                         selected = settings == Cascade3DSettings.PRESET_DEEP_3D,
                         onClick = { onSettingsChange(Cascade3DSettings.PRESET_DEEP_3D) },
-                        label = { Text("3D Profundo") }
+                        label = { Text("3D Profundo") },
+                        colors = chipColors
                     )
                 }
                 item {
                     FilterChip(
                         selected = settings == Cascade3DSettings.PRESET_DRAMATIC_3D,
                         onClick = { onSettingsChange(Cascade3DSettings.PRESET_DRAMATIC_3D) },
-                        label = { Text("3D Extremo") }
+                        label = { Text("3D Extremo") },
+                        colors = chipColors
                     )
                 }
             }
@@ -162,7 +177,6 @@ fun PerspectiveSettingsSheet(
                 onValueChange = { onSettingsChange(settings.copy(depthScaleStep = it)) }
             )
 
-            // Invertido para el usuario: mayor intensidad = menor distancia de cámara
             val perspectiveIntensity = (30f - settings.cameraDistance).coerceIn(6f, 24f)
             PerspectiveSliderRow(
                 label = "Intensidad de perspectiva",
@@ -187,6 +201,7 @@ private fun PerspectiveSliderRow(
     valueRange: ClosedFloatingPointRange<Float>,
     onValueChange: (Float) -> Unit
 ) {
+    val colors = TarjeteroColors.current
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -196,12 +211,12 @@ private fun PerspectiveSliderRow(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface
+                color = colors.textPrimary
             )
             Text(
                 text = valueText,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
+                color = colors.accentContent,
                 fontWeight = FontWeight.SemiBold
             )
         }

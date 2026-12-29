@@ -2,14 +2,19 @@ package com.hectorzaga.tarjeterodigital.ui.viewmodel
 
 import android.app.Application
 import android.net.Uri
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.hectorzaga.tarjeterodigital.data.BusinessCardEntity
 import com.hectorzaga.tarjeterodigital.data.CardGroupEntity
 import com.hectorzaga.tarjeterodigital.data.CardImageStorage
+import com.hectorzaga.tarjeterodigital.data.TarjeteroBackupManager
 import com.hectorzaga.tarjeterodigital.data.TarjeteroDatabase
 import com.hectorzaga.tarjeterodigital.ocr.CardAutoCropper
 import com.hectorzaga.tarjeterodigital.ocr.CardOcrProcessor
+import com.hectorzaga.tarjeterodigital.ui.model.AppThemeMode
+import com.hectorzaga.tarjeterodigital.ui.model.AppearancePreferences
+import com.hectorzaga.tarjeterodigital.ui.model.AppearanceSettings
 import com.hectorzaga.tarjeterodigital.ui.model.Cascade3DPreferences
 import com.hectorzaga.tarjeterodigital.ui.model.Cascade3DSettings
 import kotlinx.coroutines.Dispatchers
@@ -29,7 +34,7 @@ data class TarjeteroUiState(
     val focusedCardId: Long? = null,
     val isCardFlipped: Boolean = false,
     val searchQuery: String = "",
-    val isDarkTheme: Boolean = true,
+    val appearance: AppearanceSettings = AppearanceSettings(),
     val cascadeSettings: Cascade3DSettings = Cascade3DSettings.PRESET_SOFT_3D,
     val isProcessing: Boolean = false,
     val processingMessage: String = "",
@@ -44,12 +49,14 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
     private val dao = TarjeteroDatabase.getInstance(application).dao()
     private val imageStorage = CardImageStorage(application)
     private val ocrProcessor = CardOcrProcessor(application)
+    private val backupManager = TarjeteroBackupManager(application, dao)
+    private val appearancePrefs = AppearancePreferences(application)
     private val cascadePrefs = Cascade3DPreferences(application)
 
     private val _focusedCardId = MutableStateFlow<Long?>(null)
     private val _isCardFlipped = MutableStateFlow(false)
     private val _searchQuery = MutableStateFlow("")
-    private val _isDarkTheme = MutableStateFlow(true)
+    private val _appearance = MutableStateFlow(appearancePrefs.load())
     private val _cascadeSettings = MutableStateFlow(cascadePrefs.load())
     private val _processingState = MutableStateFlow(Pair(false, ""))
     private val _snackbarMessage = MutableStateFlow<String?>(null)
@@ -60,7 +67,7 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
         _focusedCardId,
         _isCardFlipped,
         _searchQuery,
-        _isDarkTheme,
+        _appearance,
         _cascadeSettings,
         _processingState,
         _snackbarMessage
@@ -72,7 +79,7 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
         val focusedId = values[2] as Long?
         val isFlipped = values[3] as Boolean
         val query = values[4] as String
-        val isDark = values[5] as Boolean
+        val appearance = values[5] as AppearanceSettings
         val cascadeSettings = values[6] as Cascade3DSettings
         @Suppress("UNCHECKED_CAST")
         val processing = values[7] as Pair<Boolean, String>
@@ -100,7 +107,7 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
             focusedCardId = focusedId,
             isCardFlipped = isFlipped,
             searchQuery = query,
-            isDarkTheme = isDark,
+            appearance = appearance,
             cascadeSettings = cascadeSettings,
             isProcessing = processing.first,
             processingMessage = processing.second,
@@ -147,8 +154,56 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun toggleTheme() {
-        _isDarkTheme.update { !it }
+    private fun updateAppearance(transform: (AppearanceSettings) -> AppearanceSettings) {
+        val next = transform(_appearance.value)
+        _appearance.value = next
+        appearancePrefs.save(next)
+    }
+
+    fun setThemeMode(mode: AppThemeMode) = updateAppearance { it.copy(themeMode = mode) }
+
+    fun setPureBlackBackground(enabled: Boolean) = updateAppearance { it.copy(pureBlackBackground = enabled) }
+
+    fun setDynamicColors(enabled: Boolean) = updateAppearance { it.copy(dynamicColors = enabled) }
+
+    fun setAdaptiveContrast(enabled: Boolean) = updateAppearance { it.copy(adaptiveAccentContrast = enabled) }
+
+    fun setAccentColor(color: Color, hex: String) = updateAppearance { current ->
+        val normalized = hex.uppercase()
+        val updatedRecents = (listOf(normalized) + current.recentColors.filterNot { it.equals(normalized, true) }).take(5)
+        current.copy(
+            dynamicColors = false,
+            accentHex = normalized,
+            recentColors = updatedRecents
+        )
+    }
+
+    fun exportBackup(targetUri: Uri) {
+        viewModelScope.launch {
+            _processingState.value = true to "Creando archivo de respaldo..."
+            try {
+                val summary = backupManager.exportToUri(targetUri, uiState.value.allCards)
+                _snackbarMessage.value = "Respaldo guardado (${summary.cardsCount} tarjetas, ${summary.imagesCount} fotos)"
+            } catch (e: Exception) {
+                _snackbarMessage.value = "Error al exportar respaldo: ${e.message ?: "desconocido"}"
+            } finally {
+                _processingState.value = false to ""
+            }
+        }
+    }
+
+    fun importBackup(sourceUri: Uri) {
+        viewModelScope.launch {
+            _processingState.value = true to "Restaurando respaldo..."
+            try {
+                val summary = backupManager.importFromUri(sourceUri)
+                _snackbarMessage.value = "Restaurado: ${summary.cardsCount} tarjetas y ${summary.groupsCount} grupos"
+            } catch (e: Exception) {
+                _snackbarMessage.value = "Error al restaurar respaldo: ${e.message ?: "archivo inválido"}"
+            } finally {
+                _processingState.value = false to ""
+            }
+        }
     }
 
     fun updateCascadeSettings(settings: Cascade3DSettings) {

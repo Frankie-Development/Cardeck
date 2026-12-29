@@ -1,12 +1,16 @@
 package com.hectorzaga.tarjeterodigital.ui
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -21,15 +25,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
@@ -40,9 +41,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -84,14 +84,27 @@ import com.hectorzaga.tarjeterodigital.ui.components.EditCardDialog
 import com.hectorzaga.tarjeterodigital.ui.components.FocusedCardOverlay
 import com.hectorzaga.tarjeterodigital.ui.components.GroupEditorDialog
 import com.hectorzaga.tarjeterodigital.ui.components.PerspectiveSettingsSheet
+import com.hectorzaga.tarjeterodigital.ui.components.SettingsScreen
 import com.hectorzaga.tarjeterodigital.ui.model.GroupIconCatalog
+import com.hectorzaga.tarjeterodigital.ui.theme.TarjeteroColors
 import com.hectorzaga.tarjeterodigital.ui.theme.TarjeteroTheme
 import com.hectorzaga.tarjeterodigital.ui.viewmodel.TarjeteroViewModel
 import kotlinx.coroutines.launch
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
 
 private enum class ScanTarget {
     NEW_CARD,
     ATTACH_BACK_TO_FOCUSED
+}
+
+private enum class CameraCaptureTarget {
+    FRONT,
+    BACK,
+    FOCUSED_BACK
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -105,18 +118,20 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
 
     var showSearchBar by remember { mutableStateOf(false) }
     var showPerspectiveSheet by remember { mutableStateOf(false) }
+    var showSettingsScreen by remember { mutableStateOf(false) }
     var showCreateGroupDialog by remember { mutableStateOf(false) }
     var editingGroup by remember { mutableStateOf<CardGroupEntity?>(null) }
     var editingCard by remember { mutableStateOf<BusinessCardEntity?>(null) }
     var deletingCard by remember { mutableStateOf<BusinessCardEntity?>(null) }
 
-    // Estado temporal del sheet de nueva tarjeta
     var showAddCardSheet by remember { mutableStateOf(false) }
     var pendingFrontUri by remember { mutableStateOf<Uri?>(null) }
     var pendingBackUri by remember { mutableStateOf<Uri?>(null) }
     var pendingFrontAutoCrop by remember { mutableStateOf(true) }
     var pendingBackAutoCrop by remember { mutableStateOf(true) }
     var activeScanTarget by remember { mutableStateOf(ScanTarget.NEW_CARD) }
+    var activeCameraTarget by remember { mutableStateOf(CameraCaptureTarget.FRONT) }
+    var pendingCameraOutputUri by remember { mutableStateOf<Uri?>(null) }
 
     val pagerState = rememberPagerState(
         initialPage = 0,
@@ -126,16 +141,34 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
     val currentGroup: CardGroupEntity? = state.groups.getOrNull(pagerState.currentPage)
         ?: state.groups.firstOrNull()
 
-    // Mostrar snackbars del ViewModel
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
         viewModel.clearSnackbar()
     }
 
-    // Botón atrás cierra primero el modo foco
-    BackHandler(enabled = state.focusedCard != null) {
-        viewModel.clearFocus()
+    BackHandler(enabled = showSettingsScreen || state.focusedCard != null) {
+        when {
+            showSettingsScreen -> showSettingsScreen = false
+            state.focusedCard != null -> viewModel.clearFocus()
+        }
+    }
+
+    // Launchers de Respaldo (.zip)
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportBackup(uri)
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importBackup(uri)
+        }
     }
 
     // Launcher ML Kit Document Scanner (auto-recorte de perspectiva frente + reverso)
@@ -150,7 +183,6 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                     ScanTarget.NEW_CARD -> {
                         pendingFrontUri = pages.getOrNull(0)?.imageUri
                         pendingBackUri = pages.getOrNull(1)?.imageUri
-                        // El Document Scanner ya entrega la tarjeta recortada y enderezada
                         pendingFrontAutoCrop = false
                         pendingBackAutoCrop = false
                     }
@@ -171,7 +203,6 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
         }
     }
 
-    // Launchers de galería con recorte automático (CardAutoCropper)
     val pickFrontGalleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -187,6 +218,72 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
         if (uri != null) {
             pendingBackUri = uri
             pendingBackAutoCrop = true
+        }
+    }
+
+    // Launcher de cámara nativa (enfoque instantáneo sin lag de ML Kit auto-capture)
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val capturedUri = pendingCameraOutputUri
+        if (success && capturedUri != null) {
+            when (activeCameraTarget) {
+                CameraCaptureTarget.FRONT -> {
+                    pendingFrontUri = capturedUri
+                    pendingFrontAutoCrop = true
+                }
+                CameraCaptureTarget.BACK -> {
+                    pendingBackUri = capturedUri
+                    pendingBackAutoCrop = true
+                }
+                CameraCaptureTarget.FOCUSED_BACK -> {
+                    val focusedId = state.focusedCardId
+                    if (focusedId != null) {
+                        viewModel.attachSideImage(
+                            cardId = focusedId,
+                            isFront = false,
+                            uri = capturedUri,
+                            applyAutoCrop = true
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun launchNativeCameraNow(target: CameraCaptureTarget) {
+        activeCameraTarget = target
+        val capturesDir = File(context.cacheDir, "camera_captures").apply { if (!exists()) mkdirs() }
+        val photoFile = File(capturesDir, "capture_${UUID.randomUUID()}.jpg")
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            photoFile
+        )
+        pendingCameraOutputUri = uri
+        takePictureLauncher.launch(uri)
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchNativeCameraNow(activeCameraTarget)
+        } else {
+            viewModel.showMessage("Se requiere permiso de cámara para tomar fotos")
+        }
+    }
+
+    fun requestNativeCamera(target: CameraCaptureTarget) {
+        activeCameraTarget = target
+        val hasPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasPerm) {
+            launchNativeCameraNow(target)
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
@@ -209,18 +306,20 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
             }
     }
 
-    TarjeteroTheme(darkTheme = state.isDarkTheme) {
+    TarjeteroTheme(appearance = state.appearance) {
+        val colors = TarjeteroColors.current
         val focusedCard = state.focusedCard
 
         Box(modifier = Modifier.fillMaxSize()) {
-            // Pantalla principal (cascada + swipe de grupos). Desaparece cuando hay tarjeta en foco.
+            // Pantalla principal (cascada 3D + swipe de grupos)
             AnimatedVisibility(
-                visible = focusedCard == null,
+                visible = focusedCard == null && !showSettingsScreen,
                 enter = fadeIn(),
-                exit = fadeOut() + scaleOut(targetScale = 0.94f)
+                exit = fadeOut() + scaleOut(targetScale = 0.95f)
             ) {
                 Scaffold(
-                    containerColor = MaterialTheme.colorScheme.background,
+                    containerColor = colors.canvas,
+                    contentColor = colors.textPrimary,
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     floatingActionButton = {
                         if (currentGroup != null) {
@@ -232,8 +331,8 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                                     pendingBackAutoCrop = true
                                     showAddCardSheet = true
                                 },
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                containerColor = colors.accent,
+                                contentColor = colors.onAccent,
                                 shape = RoundedCornerShape(18.dp),
                                 modifier = Modifier.navigationBarsPadding()
                             ) {
@@ -251,7 +350,6 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                             .padding(innerPadding)
                             .statusBarsPadding()
                     ) {
-                        // Top bar limpia
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -263,12 +361,13 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                                 Text(
                                     text = "Tarjetero",
                                     style = MaterialTheme.typography.headlineSmall,
+                                    color = colors.textPrimary,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
                                     text = "${state.allCards.size} tarjetas · Desliza para cambiar grupo",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = colors.textMuted
                                 )
                             }
 
@@ -279,31 +378,34 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                                 }) {
                                     Icon(
                                         imageVector = if (showSearchBar) Icons.Rounded.Close else Icons.Rounded.Search,
-                                        contentDescription = "Buscar"
+                                        contentDescription = "Buscar",
+                                        tint = colors.textPrimary
                                     )
                                 }
                                 IconButton(onClick = { showPerspectiveSheet = true }) {
                                     Icon(
                                         imageVector = Icons.Rounded.ViewInAr,
-                                        contentDescription = "Ajustar perspectiva 3D"
+                                        contentDescription = "Ajustar perspectiva 3D",
+                                        tint = colors.textPrimary
                                     )
                                 }
                                 IconButton(onClick = { showCreateGroupDialog = true }) {
                                     Icon(
                                         imageVector = Icons.Rounded.CreateNewFolder,
-                                        contentDescription = "Nuevo grupo"
+                                        contentDescription = "Nuevo grupo",
+                                        tint = colors.textPrimary
                                     )
                                 }
-                                IconButton(onClick = { viewModel.toggleTheme() }) {
+                                IconButton(onClick = { showSettingsScreen = true }) {
                                     Icon(
-                                        imageVector = if (state.isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                        contentDescription = "Cambiar tema"
+                                        imageVector = Icons.Rounded.Settings,
+                                        contentDescription = "Configuración",
+                                        tint = colors.textPrimary
                                     )
                                 }
                             }
                         }
 
-                        // Buscador opcional
                         AnimatedVisibility(visible = showSearchBar) {
                             OutlinedTextField(
                                 value = state.searchQuery,
@@ -311,13 +413,14 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                                 placeholder = { Text("Buscar por nombre, empresa, teléfono o texto OCR...") },
                                 singleLine = true,
                                 shape = RoundedCornerShape(16.dp),
+                                colors = TarjeteroColors.outlinedTextFieldColors(),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 20.dp, vertical = 4.dp)
                             )
                         }
 
-                        // Selector horizontal de grupos con íconos (sincronizado con HorizontalPager)
+                        // Selector horizontal de grupos con íconos
                         if (state.groups.isNotEmpty()) {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
@@ -325,16 +428,15 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                             ) {
                                 itemsIndexed(state.groups, key = { _, g -> g.id }) { index, group ->
                                     val isSelected = index == pagerState.currentPage
-                                    val accent = GroupIconCatalog.parseColor(group.accentColorHex)
+                                    val accent = GroupIconCatalog.parseColor(group.accentColorHex, colors.accent)
                                     val count = state.cardsByGroup[group.id]?.size ?: 0
 
                                     Surface(
                                         shape = RoundedCornerShape(16.dp),
-                                        color = if (isSelected) accent.copy(alpha = 0.20f)
-                                        else MaterialTheme.colorScheme.surfaceContainer,
+                                        color = if (isSelected) accent.copy(alpha = 0.20f) else colors.surfaceCard,
                                         border = BorderStroke(
                                             width = if (isSelected) 1.5.dp else 1.dp,
-                                            color = if (isSelected) accent else MaterialTheme.colorScheme.outlineVariant
+                                            color = if (isSelected) accent else colors.outlineGhost
                                         ),
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(16.dp))
@@ -355,15 +457,14 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                                             Icon(
                                                 imageVector = GroupIconCatalog.iconFor(group.iconKey),
                                                 contentDescription = group.name,
-                                                tint = if (isSelected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                tint = if (isSelected) accent else colors.textMuted,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                             Text(
                                                 text = group.name,
                                                 style = MaterialTheme.typography.labelLarge,
                                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                color = if (isSelected) MaterialTheme.colorScheme.onSurface
-                                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = if (isSelected) colors.textPrimary else colors.textMuted,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -372,7 +473,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                                                     .clip(CircleShape)
                                                     .background(
                                                         if (isSelected) accent.copy(alpha = 0.28f)
-                                                        else MaterialTheme.colorScheme.surfaceContainerHighest
+                                                        else colors.surfaceElevated
                                                     )
                                                     .padding(horizontal = 6.dp, vertical = 1.dp)
                                             ) {
@@ -380,7 +481,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                                                     text = count.toString(),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = if (isSelected) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                                                    color = if (isSelected) accent else colors.textMuted
                                                 )
                                             }
                                         }
@@ -389,7 +490,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                             }
                         }
 
-                        // Pager horizontal para swipe fluido de grupo en grupo
+                        // Pager horizontal para swipe de grupo en grupo
                         if (state.groups.isNotEmpty()) {
                             HorizontalPager(
                                 state = pagerState,
@@ -415,9 +516,45 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                 }
             }
 
+            // Pantalla de Configuración (clon nfc-bridge-android + Respaldo .zip)
+            AnimatedVisibility(
+                visible = showSettingsScreen,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    SettingsScreen(
+                        appearance = state.appearance,
+                        cardsCount = state.allCards.size,
+                        groupsCount = state.groups.size,
+                        onBackClick = { showSettingsScreen = false },
+                        onThemeModeChange = viewModel::setThemeMode,
+                        onPureBlackChange = viewModel::setPureBlackBackground,
+                        onDynamicColorsChange = viewModel::setDynamicColors,
+                        onAccentColorChange = viewModel::setAccentColor,
+                        onAdaptiveContrastChange = viewModel::setAdaptiveContrast,
+                        onExportBackupClick = {
+                            val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                            exportBackupLauncher.launch("tarjetero_backup_$stamp.zip")
+                        },
+                        onImportBackupClick = {
+                            importBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                        }
+                    )
+
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 12.dp)
+                    )
+                }
+            }
+
             // Vista en foco (las demás tarjetas desaparecen, giro 3D + panel inferior de contacto)
             AnimatedVisibility(
-                visible = focusedCard != null,
+                visible = focusedCard != null && !showSettingsScreen,
                 enter = fadeIn() + scaleIn(initialScale = 0.94f),
                 exit = fadeOut() + scaleOut(targetScale = 0.94f)
             ) {
@@ -433,7 +570,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                             onDeleteCard = { deletingCard = focusedCard },
                             onReRunOcr = { viewModel.reRunOcr(focusedCard.id) },
                             onAddOrReplaceBack = {
-                                launchDocumentScanner(pageLimit = 1, target = ScanTarget.ATTACH_BACK_TO_FOCUSED)
+                                requestNativeCamera(CameraCaptureTarget.FOCUSED_BACK)
                             },
                             onCopyFeedback = { msg -> viewModel.showMessage(msg) }
                         )
@@ -449,7 +586,6 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                 }
             }
 
-            // Indicador de carga mientras recorta y ejecuta OCR ML Kit
             if (state.isProcessing) {
                 Box(
                     modifier = Modifier
@@ -459,7 +595,8 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                 ) {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        color = colors.surfaceCard,
+                        contentColor = colors.textPrimary,
                         tonalElevation = 8.dp
                     ) {
                         Column(
@@ -467,10 +604,11 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            CircularProgressIndicator()
+                            CircularProgressIndicator(color = colors.accent)
                             Text(
                                 text = state.processingMessage.ifBlank { "Procesando..." },
                                 style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textPrimary,
                                 fontWeight = FontWeight.Medium
                             )
                         }
@@ -479,13 +617,14 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
             }
         }
 
-        // Sheet para agregar tarjeta (escanear ambas caras o subir imágenes con auto-recorte)
         if (showAddCardSheet && currentGroup != null) {
             AddCardSheet(
                 groupName = currentGroup.name,
                 frontUri = pendingFrontUri,
                 backUri = pendingBackUri,
-                onScanBothSides = {
+                onTakeFrontPhoto = { requestNativeCamera(CameraCaptureTarget.FRONT) },
+                onTakeBackPhoto = { requestNativeCamera(CameraCaptureTarget.BACK) },
+                onScanBothSidesMlKit = {
                     launchDocumentScanner(pageLimit = 2, target = ScanTarget.NEW_CARD)
                 },
                 onPickFrontGallery = {
@@ -516,7 +655,6 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
             )
         }
 
-        // Sheet para ajustar perspectiva 3D en vivo
         if (showPerspectiveSheet) {
             PerspectiveSettingsSheet(
                 settings = state.cascadeSettings,
@@ -526,7 +664,6 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
             )
         }
 
-        // Diálogo crear grupo
         if (showCreateGroupDialog) {
             GroupEditorDialog(
                 existingGroup = null,
@@ -538,7 +675,6 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
             )
         }
 
-        // Diálogo editar/eliminar grupo (manteniendo pulsado el chip del grupo)
         editingGroup?.let { group ->
             GroupEditorDialog(
                 existingGroup = group,
@@ -555,7 +691,6 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
             )
         }
 
-        // Diálogo editar campos del contacto
         editingCard?.let { card ->
             EditCardDialog(
                 card = card,
@@ -568,12 +703,16 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
             )
         }
 
-        // Confirmación eliminar tarjeta
         deletingCard?.let { card ->
             AlertDialog(
                 onDismissRequest = { deletingCard = null },
-                title = { Text("Eliminar tarjeta") },
-                text = { Text("¿Seguro que deseas eliminar \"${card.displayTitle}\"? Esta acción no se puede deshacer.") },
+                title = { Text("Eliminar tarjeta", color = colors.textPrimary) },
+                text = {
+                    Text(
+                        "¿Seguro que deseas eliminar \"${card.displayTitle}\"? Esta acción no se puede deshacer.",
+                        color = colors.textMuted
+                    )
+                },
                 confirmButton = {
                     TextButton(
                         onClick = {
@@ -581,12 +720,12 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                             deletingCard = null
                         }
                     ) {
-                        Text("Eliminar", color = MaterialTheme.colorScheme.error)
+                        Text("Eliminar", color = colors.redError)
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { deletingCard = null }) {
-                        Text("Cancelar")
+                        Text("Cancelar", color = colors.textPrimary)
                     }
                 }
             )

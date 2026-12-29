@@ -1,8 +1,9 @@
 package com.hectorzaga.tarjeterodigital.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -11,27 +12,28 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.TransformOrigin
@@ -44,15 +46,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.hectorzaga.tarjeterodigital.data.BusinessCardEntity
 import com.hectorzaga.tarjeterodigital.ui.model.Cascade3DSettings
+import com.hectorzaga.tarjeterodigital.ui.theme.TarjeteroColors
+import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
- * Cascada 3D tipo billetera (inspirada en Google Wallet pero con perspectiva 3D ajustable).
- * - Las tarjetas traseras asoman por la parte superior en cascada con profundidad 3D,
- *   inclinación en X y escala decreciente configurables en tiempo real.
- * - La tarjeta frontal (inferior) se muestra completa al frente.
- * - Si hay muchas tarjetas, se puede desplazar verticalmente la cascada suavemente.
+ * Cascada 3D circular tipo mazo interactivo:
+ * - Al hacer scroll vertical, la tarjeta delantera baja, se achica ligeramente y
+ *   pasa por DETRÁS de la tarjeta que entra en foco hasta acomodarse al fondo de la cascada
+ *   (siempre sólida, sin quedarse semitransparente).
+ * - Tocar una tarjeta trasera la trae al foco con animación; tocar la tarjeta enfocada
+ *   abre su vista completa.
  */
 @Composable
 fun CardCascade3D(
@@ -73,79 +82,90 @@ fun CardCascade3D(
     }
 
     val density = LocalDensity.current
-    val scrollState = rememberScrollState()
-    var dragTilt by remember { mutableFloatStateOf(0f) }
-    val animatedDragTilt by animateFloatAsState(
-        targetValue = dragTilt,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "cascadeTilt"
-    )
+    val scope = rememberCoroutineScope()
+    val colors = TarjeteroColors.current
 
-    // Orden visual: la tarjeta más reciente / destacada va al frente (abajo en la cascada)
-    // y las anteriores se apilan detrás hacia arriba, exactamente como en la imagen de referencia.
-    val stackedCards = remember(cards) { cards.reversed() }
+    val n = cards.size
+    // Progreso continuo circular: 0f = cards[0] en foco, 1f = cards[1] en foco, etc.
+    val focusProgress = remember(groupName) { Animatable(0f) }
 
-    val stepDp = settings.cardSpacingDp.dp
+    LaunchedEffect(n) {
+        if (n <= 1) {
+            focusProgress.snapTo(0f)
+        } else {
+            val normalized = ((focusProgress.value % n) + n) % n
+            focusProgress.snapTo(normalized.roundToInt().toFloat() % n)
+        }
+    }
+
+    val activeIndex = if (n == 0) 0 else ((focusProgress.value.roundToInt() % n) + n) % n
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(Unit) {
+            .pointerInput(n, settings.cardSpacingDp) {
+                if (n <= 1) return@pointerInput
+                val dragPerCardPx = max(130f, with(density) { (settings.cardSpacingDp * 2.4f).dp.toPx() })
                 detectVerticalDragGestures(
-                    onDragEnd = { dragTilt = 0f },
-                    onDragCancel = { dragTilt = 0f },
-                    onVerticalDrag = { _, dragAmount ->
-                        dragTilt = (dragTilt + dragAmount * 0.04f).coerceIn(-6f, 6f)
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        scope.launch {
+                            // Deslizar hacia abajo mueve la tarjeta delantera hacia abajo y la pasa atrás (+progress)
+                            val next = focusProgress.value + (dragAmount / dragPerCardPx)
+                            focusProgress.snapTo(next)
+                        }
+                    },
+                    onDragEnd = {
+                        scope.launch {
+                            val target = focusProgress.value.roundToInt().toFloat()
+                            focusProgress.animateTo(
+                                targetValue = target,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch {
+                            val target = focusProgress.value.roundToInt().toFloat()
+                            focusProgress.animateTo(target)
+                        }
                     }
                 )
             }
     ) {
         val horizontalPadding = 20.dp
-        val cardWidthDp = maxWidth - horizontalPadding * 2
-        val cardHeightDp = cardWidthDp / BUSINESS_CARD_ASPECT_RATIO
-        val totalCascadeHeight = cardHeightDp + stepDp * max(0, stackedCards.size - 1) + 120.dp
+        val cardWidthPx = with(density) { (maxWidth - horizontalPadding * 2).toPx() }
+        val cardHeightPx = cardWidthPx / BUSINESS_CARD_ASPECT_RATIO
+        val stepPx = with(density) { settings.cardSpacingDp.dp.toPx() }
+        val topPaddingPx = with(density) { 18.dp.toPx() }
+
+        val maxBackSlots = min(n - 1, 5)
+        val anchorYPx = topPaddingPx + maxBackSlots * stepPx
+        val dropDistancePx = cardHeightPx * 0.56f
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(scrollState)
-                .padding(horizontal = horizontalPadding, vertical = 16.dp)
+                .padding(horizontal = horizontalPadding)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(totalCascadeHeight),
-                contentAlignment = Alignment.TopCenter
-            ) {
-                val lastIndex = stackedCards.lastIndex
-                stackedCards.forEachIndexed { index, card ->
-                    val depthFromFront = lastIndex - index // 0 = tarjeta frontal (abajo), mayor = más atrás (arriba)
-                    val normalizedDepth = min(depthFromFront.toFloat(), 6f)
-
-                    // Escala progresiva para profundidad 3D
-                    val scale = (1f - normalizedDepth * settings.depthScaleStep).coerceAtLeast(0.72f)
-                    // Inclinación 3D configurable: base + curvatura por profundidad
-                    val baseRotationX = -(settings.baseTiltDeg + normalizedDepth * settings.depthTiltStepDeg)
-                    val rotationX3d = (baseRotationX + animatedDragTilt).coerceIn(-48f, 12f)
-                    // Desplazamiento vertical en cascada
-                    val yOffsetPx = with(density) { (stepDp * index).toPx() }
-                    val elevationPx = with(density) { (4 + (6 - normalizedDepth) * 3).coerceAtLeast(2f).dp.toPx() }
-
+            cards.forEachIndexed { index, card ->
+                if (n == 1) {
+                    // Una sola tarjeta: centrada en la parte superior con la inclinación base
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .zIndex(index.toFloat())
+                            .zIndex(1f)
                             .graphicsLayer {
-                                translationY = yOffsetPx
-                                scaleX = scale
-                                scaleY = scale
-                                rotationX = rotationX3d
+                                translationY = topPaddingPx
+                                rotationX = -settings.baseTiltDeg
                                 cameraDistance = settings.cameraDistance * density.density
-                                transformOrigin = TransformOrigin(0.5f, 0.2f)
-                                shadowElevation = elevationPx
+                                transformOrigin = TransformOrigin(0.5f, 0.22f)
+                                shadowElevation = with(density) { 20.dp.toPx() }
                                 shape = RoundedCornerShape(20.dp)
                                 clip = true
-                                alpha = (1f - max(0f, normalizedDepth - 5f) * 0.08f).coerceAtLeast(0.72f)
                             }
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
@@ -157,7 +177,146 @@ fun CardCascade3D(
                         BusinessCardFace(
                             card = card,
                             isBackSide = false,
-                            showOverlayHeader = depthFromFront > 0 || card.frontImagePath.isNullOrBlank()
+                            showOverlayHeader = card.frontImagePath.isNullOrBlank()
+                        )
+                    }
+                    return@forEachIndexed
+                }
+
+                // rawOffset en [0, n):
+                // 0 = tarjeta al frente (en foco)
+                // 1..(n-1) = tarjetas apiladas detrás hacia arriba en cascada
+                // (n-1, n) = tarjeta saliendo del frente -> baja, se achica y pasa por detrás hacia el fondo
+                val rawOffset = ((index - focusProgress.value) % n + n) % n
+                val isPassingBehind = rawOffset > (n - 1).toFloat()
+
+                val backSlotDepth = min((n - 1).toFloat(), 5f)
+                val backSlotY = anchorYPx - backSlotDepth * stepPx
+                val backSlotScale = (1f - backSlotDepth * settings.depthScaleStep).coerceAtLeast(0.74f)
+                val backSlotRotX = -(settings.baseTiltDeg + backSlotDepth * settings.depthTiltStepDeg).coerceIn(0f, 48f)
+
+                val yOffsetPx: Float
+                val scale: Float
+                val rotationX3d: Float
+                val zOrder: Float
+                val alphaValue: Float
+                val elevationDp: Float
+
+                if (isPassingBehind) {
+                    // u va de 0f (frente) -> 0.5f (punto más bajo, cambia zIndex a atrás) -> 1f (fondo de la cascada)
+                    val u = (n.toFloat() - rawOffset).coerceIn(0f, 1f)
+                    val midScale = min(0.88f, (1f + backSlotScale) * 0.5f)
+
+                    if (u <= 0.5f) {
+                        // Fase 1: la tarjeta delantera baja y empieza a achicarse (aún delante)
+                        val p = sin((u / 0.5f) * (PI / 2.0)).toFloat()
+                        yOffsetPx = anchorYPx + p * dropDistancePx
+                        scale = lerp(1f, midScale, p)
+                        rotationX3d = lerp(-settings.baseTiltDeg, 6f, p)
+                        zOrder = n.toFloat() + 10f
+                        elevationDp = lerp(22f, 14f, p)
+                    } else {
+                        // Fase 2: cambia zIndex detrás del mazo, sigue achicándose y sube detrás hasta el fondo
+                        val p = ((u - 0.5f) / 0.5f).coerceIn(0f, 1f)
+                        val easedP = p * p * (3f - 2f * p) // smoothstep
+                        yOffsetPx = lerp(anchorYPx + dropDistancePx, backSlotY, easedP)
+                        scale = lerp(midScale, backSlotScale, easedP)
+                        rotationX3d = lerp(6f, backSlotRotX, easedP)
+                        zOrder = -10f + easedP * 0.5f
+                        elevationDp = lerp(8f, 3f, easedP)
+                    }
+                    alphaValue = 1f
+                } else {
+                    // Tarjeta en reposo o avanzando suavemente hacia el frente
+                    val depth = min(rawOffset, 5f)
+                    yOffsetPx = anchorYPx - depth * stepPx
+                    scale = (1f - depth * settings.depthScaleStep).coerceAtLeast(0.74f)
+                    rotationX3d = -(settings.baseTiltDeg + depth * settings.depthTiltStepDeg).coerceIn(0f, 48f)
+                    zOrder = (n.toFloat() - rawOffset)
+                    alphaValue = if (rawOffset > 5.2f) (1f - (rawOffset - 5.2f) * 0.45f).coerceIn(0f, 1f) else 1f
+                    elevationDp = if (rawOffset < 0.35f) 22f else (16f - depth * 2.2f).coerceAtLeast(3f)
+                }
+
+                if (alphaValue <= 0.02f) return@forEachIndexed
+
+                val isFocusedCard = index == activeIndex && !isPassingBehind && abs(rawOffset) < 0.25f
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .zIndex(zOrder)
+                        .graphicsLayer {
+                            translationY = yOffsetPx
+                            scaleX = scale
+                            scaleY = scale
+                            rotationX = rotationX3d
+                            cameraDistance = settings.cameraDistance * density.density
+                            transformOrigin = TransformOrigin(0.5f, 0.22f)
+                            shadowElevation = with(density) { elevationDp.dp.toPx() }
+                            shape = RoundedCornerShape(20.dp)
+                            clip = true
+                            alpha = alphaValue
+                        }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            if (isFocusedCard) {
+                                onCardClick(card)
+                            } else {
+                                scope.launch {
+                                    // Calcular el camino más corto en el mazo circular hacia esta tarjeta
+                                    val currentRounded = focusProgress.value.roundToInt()
+                                    val currentMod = ((currentRounded % n) + n) % n
+                                    var delta = index - currentMod
+                                    if (delta > n / 2) delta -= n
+                                    if (delta < -n / 2) delta += n
+                                    val target = (currentRounded + delta).toFloat()
+                                    focusProgress.animateTo(
+                                        targetValue = target,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                ) {
+                    BusinessCardFace(
+                        card = card,
+                        isBackSide = false,
+                        showOverlayHeader = !isFocusedCard || card.frontImagePath.isNullOrBlank()
+                    )
+                }
+            }
+
+            if (n > 1) {
+                Surface(
+                    shape = CircleShape,
+                    color = colors.surfaceCard.copy(alpha = 0.92f),
+                    contentColor = colors.textPrimary,
+                    border = BorderStroke(1.dp, colors.outlineGhost),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 22.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SwapVert,
+                            contentDescription = null,
+                            tint = colors.accentContent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "${activeIndex + 1} / $n · Desliza para rotar mazo",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textMuted,
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }
@@ -166,12 +325,16 @@ fun CardCascade3D(
     }
 }
 
+private fun lerp(start: Float, end: Float, fraction: Float): Float =
+    start + (end - start) * fraction
+
 @Composable
 private fun EmptyGroupState(
     groupName: String,
     onAddCardClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = TarjeteroColors.current
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -182,26 +345,29 @@ private fun EmptyGroupState(
         Icon(
             imageVector = Icons.Rounded.Style,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+            tint = colors.accentContent.copy(alpha = 0.78f),
             modifier = Modifier.size(64.dp)
         )
         Spacer(modifier = Modifier.height(16.dp))
         Text(
             text = "Sin tarjetas en \"$groupName\"",
             style = MaterialTheme.typography.titleMedium,
+            color = colors.textPrimary,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "Escanea ambas caras con recorte automático o sube imágenes desde tu galería para extraer el contacto con OCR.",
+            text = "Toma foto a ambas caras con recorte automático o sube imágenes desde tu galería para extraer el contacto con OCR.",
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = colors.textMuted,
             textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(20.dp))
         Button(
             onClick = onAddCardClick,
+            colors = TarjeteroColors.filledButtonColors(),
+            border = TarjeteroColors.filledButtonBorder(),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
         ) {
             Icon(
