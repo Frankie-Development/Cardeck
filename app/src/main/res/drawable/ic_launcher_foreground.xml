@@ -4,20 +4,23 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Stacked 3D-feel flat two-color cards -->
-    <path
-        android:fillColor="#0D9488"
-        android:pathData="M28,33h52c3.3,0 6,2.7 6,6v10H22V39C22,35.7 24.7,33 28,33z" />
-    <path
-        android:fillColor="#14B8A6"
-        android:pathData="M25,41h58c3.3,0 6,2.7 6,6v10H19V47C19,43.7 21.7,41 25,41z" />
-    <path
-        android:fillColor="#F8FAFC"
-        android:pathData="M22,49h64c3.3,0 6,2.7 6,6v18c0,3.3 -2.7,6 -6,6H22c-3.3,0 -6,-2.7 -6,-6V55C16,51.7 18.7,49 22,49z" />
-    <path
-        android:fillColor="#0F172A"
-        android:pathData="M26,58h24v4H26zM26,66h38v3H26z" />
-    <path
-        android:fillColor="#14B8A6"
-        android:pathData="M72,58m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+    <group
+        android:scaleX="0.24"
+        android:scaleY="0.24">
+        <path
+            android:fillColor="#0D9488"
+            android:pathData="M116.667,137.5l216.667,0c13.75,0 25,11.25 25,25l0,41.667l-266.667,0l0,-41.667c0,-13.75 11.25,-25 25,-25Z" />
+        <path
+            android:fillColor="#14B8A6"
+            android:pathData="M104.167,170.833l241.667,0c13.75,0 25,11.25 25,25l0,41.667l-291.667,0l0,-41.667c0,-13.75 11.25,-25 25,-25Z" />
+        <path
+            android:fillColor="#F8FAFC"
+            android:pathData="M91.667,204.167l266.667,0c13.75,0 25,11.25 25,25l0,75c0,13.75 -11.25,25 -25,25l-266.667,0c-13.75,0 -25,-11.25 -25,-25l0,-75c0,-13.75 11.25,-25 25,-25Z" />
+        <path
+            android:fillColor="#0F172A"
+            android:pathData="M104.167,241.667l100,0l0,16.667l-100,0l0,-16.667ZM104.167,275l158.333,0l0,12.5l-158.333,0l0,-12.5Z" />
+        <path
+            android:fillColor="#14B8A6"
+            android:pathData="M316.667,241.667m-20.833,0a20.833,20.833 0,1 1,41.666 0a20.833,20.833 0,1 1,-41.666 0" />
+    </group>
 </vector>
