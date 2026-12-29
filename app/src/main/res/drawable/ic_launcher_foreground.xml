@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Stacked 3D-feel flat two-color cards -->
+    <path
+        android:fillColor="#0D9488"
+        android:pathData="M28,33h52c3.3,0 6,2.7 6,6v10H22V39C22,35.7 24.7,33 28,33z" />
+    <path
+        android:fillColor="#14B8A6"
+        android:pathData="M25,41h58c3.3,0 6,2.7 6,6v10H19V47C19,43.7 21.7,41 25,41z" />
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M22,49h64c3.3,0 6,2.7 6,6v18c0,3.3 -2.7,6 -6,6H22c-3.3,0 -6,-2.7 -6,-6V55C16,51.7 18.7,49 22,49z" />
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M26,58h24v4H26zM26,66h38v3H26z" />
+    <path
+        android:fillColor="#14B8A6"
+        android:pathData="M72,58m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+</vector>

@@ -1,0 +1,405 @@
+package com.hectorzaga.tarjeterodigital.ui.viewmodel
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.hectorzaga.tarjeterodigital.data.BusinessCardEntity
+import com.hectorzaga.tarjeterodigital.data.CardGroupEntity
+import com.hectorzaga.tarjeterodigital.data.CardImageStorage
+import com.hectorzaga.tarjeterodigital.data.TarjeteroDatabase
+import com.hectorzaga.tarjeterodigital.ocr.CardAutoCropper
+import com.hectorzaga.tarjeterodigital.ocr.CardOcrProcessor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class TarjeteroUiState(
+    val groups: List<CardGroupEntity> = emptyList(),
+    val allCards: List<BusinessCardEntity> = emptyList(),
+    val cardsByGroup: Map<Long, List<BusinessCardEntity>> = emptyMap(),
+    val focusedCardId: Long? = null,
+    val isCardFlipped: Boolean = false,
+    val searchQuery: String = "",
+    val isDarkTheme: Boolean = true,
+    val isProcessing: Boolean = false,
+    val processingMessage: String = "",
+    val snackbarMessage: String? = null
+) {
+    val focusedCard: BusinessCardEntity?
+        get() = focusedCardId?.let { id -> allCards.firstOrNull { it.id == id } }
+}
+
+class TarjeteroViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val dao = TarjeteroDatabase.getInstance(application).dao()
+    private val imageStorage = CardImageStorage(application)
+    private val ocrProcessor = CardOcrProcessor(application)
+
+    private val _focusedCardId = MutableStateFlow<Long?>(null)
+    private val _isCardFlipped = MutableStateFlow(false)
+    private val _searchQuery = MutableStateFlow("")
+    private val _isDarkTheme = MutableStateFlow(true)
+    private val _processingState = MutableStateFlow(Pair(false, ""))
+    private val _snackbarMessage = MutableStateFlow<String?>(null)
+
+    val uiState: StateFlow<TarjeteroUiState> = combine(
+        dao.observeGroups(),
+        dao.observeAllCards(),
+        _focusedCardId,
+        _isCardFlipped,
+        _searchQuery,
+        _isDarkTheme,
+        _processingState,
+        _snackbarMessage
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val groups = values[0] as List<CardGroupEntity>
+        @Suppress("UNCHECKED_CAST")
+        val cards = values[1] as List<BusinessCardEntity>
+        val focusedId = values[2] as Long?
+        val isFlipped = values[3] as Boolean
+        val query = values[4] as String
+        val isDark = values[5] as Boolean
+        @Suppress("UNCHECKED_CAST")
+        val processing = values[6] as Pair<Boolean, String>
+        val snackbar = values[7] as String?
+
+        val filteredCards = if (query.isBlank()) {
+            cards
+        } else {
+            val q = query.trim().lowercase()
+            cards.filter { card ->
+                card.fullName.lowercase().contains(q) ||
+                    card.company.lowercase().contains(q) ||
+                    card.jobTitle.lowercase().contains(q) ||
+                    card.phonesJson.lowercase().contains(q) ||
+                    card.emailsJson.lowercase().contains(q) ||
+                    card.rawFrontText.lowercase().contains(q) ||
+                    card.rawBackText.lowercase().contains(q)
+            }
+        }
+
+        TarjeteroUiState(
+            groups = groups,
+            allCards = cards,
+            cardsByGroup = filteredCards.groupBy { it.groupId },
+            focusedCardId = focusedId,
+            isCardFlipped = isFlipped,
+            searchQuery = query,
+            isDarkTheme = isDark,
+            isProcessing = processing.first,
+            processingMessage = processing.second,
+            snackbarMessage = snackbar
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = TarjeteroUiState()
+    )
+
+    init {
+        ensureDefaultGroups()
+    }
+
+    private fun ensureDefaultGroups() {
+        viewModelScope.launch {
+            if (dao.getGroupCount() == 0) {
+                dao.insertGroup(
+                    CardGroupEntity(
+                        name = "Trabajo",
+                        iconKey = "work",
+                        accentColorHex = "#14B8A6",
+                        sortOrder = 0
+                    )
+                )
+                dao.insertGroup(
+                    CardGroupEntity(
+                        name = "Clientes",
+                        iconKey = "clients",
+                        accentColorHex = "#38BDF8",
+                        sortOrder = 1
+                    )
+                )
+                dao.insertGroup(
+                    CardGroupEntity(
+                        name = "Personal",
+                        iconKey = "personal",
+                        accentColorHex = "#A855F7",
+                        sortOrder = 2
+                    )
+                )
+            }
+        }
+    }
+
+    fun toggleTheme() {
+        _isDarkTheme.update { !it }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun focusCard(cardId: Long) {
+        _isCardFlipped.value = false
+        _focusedCardId.value = cardId
+    }
+
+    fun clearFocus() {
+        _focusedCardId.value = null
+        _isCardFlipped.value = false
+    }
+
+    fun toggleFlip() {
+        _isCardFlipped.update { !it }
+    }
+
+    fun setFlipped(flipped: Boolean) {
+        _isCardFlipped.value = flipped
+    }
+
+    fun clearSnackbar() {
+        _snackbarMessage.value = null
+    }
+
+    fun showMessage(msg: String) {
+        _snackbarMessage.value = msg
+    }
+
+    fun createGroup(name: String, iconKey: String, accentColorHex: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            val existing = dao.getGroupsSnapshot()
+            dao.insertGroup(
+                CardGroupEntity(
+                    name = trimmed,
+                    iconKey = iconKey,
+                    accentColorHex = accentColorHex,
+                    sortOrder = existing.size
+                )
+            )
+            _snackbarMessage.value = "Grupo \"$trimmed\" creado"
+        }
+    }
+
+    fun updateGroup(group: CardGroupEntity, name: String, iconKey: String, accentColorHex: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            dao.updateGroup(
+                group.copy(
+                    name = trimmed,
+                    iconKey = iconKey,
+                    accentColorHex = accentColorHex
+                )
+            )
+            _snackbarMessage.value = "Grupo actualizado"
+        }
+    }
+
+    fun deleteGroup(group: CardGroupEntity) {
+        viewModelScope.launch {
+            val allGroups = dao.getGroupsSnapshot()
+            if (allGroups.size <= 1) {
+                _snackbarMessage.value = "Debe existir al menos un grupo"
+                return@launch
+            }
+            val cardsToDelete = uiState.value.allCards.filter { it.groupId == group.id }
+            cardsToDelete.forEach { card ->
+                imageStorage.deleteFile(card.frontImagePath)
+                imageStorage.deleteFile(card.backImagePath)
+            }
+            dao.deleteGroup(group)
+            if (cardsToDelete.any { it.id == _focusedCardId.value }) {
+                clearFocus()
+            }
+            _snackbarMessage.value = "Grupo \"${group.name}\" eliminado"
+        }
+    }
+
+    /**
+     * Crea una tarjeta a partir de imágenes (escaneadas con ML Kit Document Scanner o subidas desde galería).
+     * Aplica recorte automático cuando corresponde y ejecuta OCR en ambas caras.
+     */
+    fun createCardFromUris(
+        groupId: Long,
+        frontUri: Uri?,
+        backUri: Uri?,
+        autoCropFront: Boolean,
+        autoCropBack: Boolean,
+        focusAfterSave: Boolean = true
+    ) {
+        if (frontUri == null && backUri == null) {
+            _snackbarMessage.value = "Agrega al menos una cara de la tarjeta"
+            return
+        }
+        viewModelScope.launch {
+            _processingState.value = true to "Recortando y analizando texto..."
+            try {
+                val frontPath = frontUri?.let { imageStorage.importImage(it, applyAutoCrop = autoCropFront) }
+                val backPath = backUri?.let { imageStorage.importImage(it, applyAutoCrop = autoCropBack) }
+
+                if (frontPath == null && backPath == null) {
+                    _snackbarMessage.value = "No se pudieron procesar las imágenes"
+                    return@launch
+                }
+
+                val ocrResult = ocrProcessor.processCardSides(frontPath, backPath)
+                val accentHex = withContext(Dispatchers.IO) {
+                    CardAutoCropper.extractAccentColorHex(frontPath ?: backPath)
+                }
+
+                val parsed = ocrResult.parsed
+                val newCard = BusinessCardEntity(
+                    groupId = groupId,
+                    frontImagePath = frontPath,
+                    backImagePath = backPath,
+                    accentColorHex = accentHex,
+                    fullName = parsed.fullName,
+                    jobTitle = parsed.jobTitle,
+                    company = parsed.company,
+                    phonesJson = BusinessCardEntity.encodeStringList(parsed.phones),
+                    emailsJson = BusinessCardEntity.encodeStringList(parsed.emails),
+                    websitesJson = BusinessCardEntity.encodeStringList(parsed.websites),
+                    socialsJson = BusinessCardEntity.encodeStringList(parsed.socials),
+                    address = parsed.address,
+                    rawFrontText = ocrResult.rawFrontText,
+                    rawBackText = ocrResult.rawBackText
+                )
+
+                val newId = dao.insertCard(newCard)
+                if (focusAfterSave) {
+                    _isCardFlipped.value = false
+                    _focusedCardId.value = newId
+                }
+                val detectedCount = listOfNotNull(
+                    parsed.fullName.takeIf { it.isNotBlank() },
+                    parsed.company.takeIf { it.isNotBlank() },
+                    parsed.phones.firstOrNull(),
+                    parsed.emails.firstOrNull()
+                ).size
+                _snackbarMessage.value = if (detectedCount > 0) {
+                    "Tarjeta creada con OCR automático"
+                } else {
+                    "Tarjeta guardada (puedes editar el texto en el panel inferior)"
+                }
+            } catch (e: Exception) {
+                _snackbarMessage.value = "Error al crear tarjeta: ${e.message ?: "desconocido"}"
+            } finally {
+                _processingState.value = false to ""
+            }
+        }
+    }
+
+    /**
+     * Reemplaza o agrega el frente o reverso de una tarjeta existente y re-ejecuta OCR.
+     */
+    fun attachSideImage(
+        cardId: Long,
+        isFront: Boolean,
+        uri: Uri,
+        applyAutoCrop: Boolean
+    ) {
+        viewModelScope.launch {
+            _processingState.value = true to "Recortando y actualizando OCR..."
+            try {
+                val card = dao.getCardById(cardId) ?: return@launch
+                val newPath = imageStorage.importImage(uri, applyAutoCrop) ?: return@launch
+                if (isFront) {
+                    imageStorage.deleteFile(card.frontImagePath)
+                } else {
+                    imageStorage.deleteFile(card.backImagePath)
+                }
+
+                val updatedFront = if (isFront) newPath else card.frontImagePath
+                val updatedBack = if (isFront) card.backImagePath else newPath
+                val ocr = ocrProcessor.processCardSides(updatedFront, updatedBack)
+                val parsed = ocr.parsed
+
+                val merged = card.copy(
+                    frontImagePath = updatedFront,
+                    backImagePath = updatedBack,
+                    fullName = card.fullName.ifBlank { parsed.fullName },
+                    jobTitle = card.jobTitle.ifBlank { parsed.jobTitle },
+                    company = card.company.ifBlank { parsed.company },
+                    phonesJson = BusinessCardEntity.encodeStringList((card.phones + parsed.phones).distinct()),
+                    emailsJson = BusinessCardEntity.encodeStringList((card.emails + parsed.emails).distinct()),
+                    websitesJson = BusinessCardEntity.encodeStringList((card.websites + parsed.websites).distinct()),
+                    socialsJson = BusinessCardEntity.encodeStringList((card.socials + parsed.socials).distinct()),
+                    address = card.address.ifBlank { parsed.address },
+                    rawFrontText = ocr.rawFrontText,
+                    rawBackText = ocr.rawBackText,
+                    updatedAt = System.currentTimeMillis()
+                )
+                dao.updateCard(merged)
+                _snackbarMessage.value = if (isFront) "Frente actualizado con OCR" else "Reverso agregado con OCR"
+            } catch (e: Exception) {
+                _snackbarMessage.value = "Error al actualizar imagen: ${e.message ?: "desconocido"}"
+            } finally {
+                _processingState.value = false to ""
+            }
+        }
+    }
+
+    fun reRunOcr(cardId: Long) {
+        viewModelScope.launch {
+            _processingState.value = true to "Re-escaneando texto con ML Kit..."
+            try {
+                val card = dao.getCardById(cardId) ?: return@launch
+                val ocr = ocrProcessor.processCardSides(card.frontImagePath, card.backImagePath)
+                val parsed = ocr.parsed
+                dao.updateCard(
+                    card.copy(
+                        fullName = parsed.fullName.ifBlank { card.fullName },
+                        jobTitle = parsed.jobTitle.ifBlank { card.jobTitle },
+                        company = parsed.company.ifBlank { card.company },
+                        phonesJson = BusinessCardEntity.encodeStringList(parsed.phones.ifEmpty { card.phones }),
+                        emailsJson = BusinessCardEntity.encodeStringList(parsed.emails.ifEmpty { card.emails }),
+                        websitesJson = BusinessCardEntity.encodeStringList(parsed.websites.ifEmpty { card.websites }),
+                        socialsJson = BusinessCardEntity.encodeStringList(parsed.socials.ifEmpty { card.socials }),
+                        address = parsed.address.ifBlank { card.address },
+                        rawFrontText = ocr.rawFrontText,
+                        rawBackText = ocr.rawBackText,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+                _snackbarMessage.value = "Texto OCR actualizado"
+            } finally {
+                _processingState.value = false to ""
+            }
+        }
+    }
+
+    fun updateCard(updated: BusinessCardEntity) {
+        viewModelScope.launch {
+            dao.updateCard(updated.copy(updatedAt = System.currentTimeMillis()))
+            _snackbarMessage.value = "Contacto actualizado"
+        }
+    }
+
+    fun toggleFavorite(card: BusinessCardEntity) {
+        viewModelScope.launch {
+            dao.updateCard(card.copy(isFavorite = !card.isFavorite, updatedAt = System.currentTimeMillis()))
+        }
+    }
+
+    fun deleteCard(card: BusinessCardEntity) {
+        viewModelScope.launch {
+            imageStorage.deleteFile(card.frontImagePath)
+            imageStorage.deleteFile(card.backImagePath)
+            dao.deleteCard(card)
+            if (_focusedCardId.value == card.id) {
+                clearFocus()
+            }
+            _snackbarMessage.value = "Tarjeta eliminada"
+        }
+    }
+}

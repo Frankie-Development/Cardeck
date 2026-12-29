@@ -1,0 +1,575 @@
+package com.hectorzaga.tarjeterodigital.ui
+
+import android.app.Activity
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
+import com.hectorzaga.tarjeterodigital.data.BusinessCardEntity
+import com.hectorzaga.tarjeterodigital.data.CardGroupEntity
+import com.hectorzaga.tarjeterodigital.ui.components.AddCardSheet
+import com.hectorzaga.tarjeterodigital.ui.components.CardCascade3D
+import com.hectorzaga.tarjeterodigital.ui.components.EditCardDialog
+import com.hectorzaga.tarjeterodigital.ui.components.FocusedCardOverlay
+import com.hectorzaga.tarjeterodigital.ui.components.GroupEditorDialog
+import com.hectorzaga.tarjeterodigital.ui.model.GroupIconCatalog
+import com.hectorzaga.tarjeterodigital.ui.theme.TarjeteroTheme
+import com.hectorzaga.tarjeterodigital.ui.viewmodel.TarjeteroViewModel
+import kotlinx.coroutines.launch
+
+private enum class ScanTarget {
+    NEW_CARD,
+    ATTACH_BACK_TO_FOCUSED
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun TarjeteroApp(viewModel: TarjeteroViewModel) {
+    val state by viewModel.uiState.collectAsState()
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var showSearchBar by remember { mutableStateOf(false) }
+    var showCreateGroupDialog by remember { mutableStateOf(false) }
+    var editingGroup by remember { mutableStateOf<CardGroupEntity?>(null) }
+    var editingCard by remember { mutableStateOf<BusinessCardEntity?>(null) }
+    var deletingCard by remember { mutableStateOf<BusinessCardEntity?>(null) }
+
+    // Estado temporal del sheet de nueva tarjeta
+    var showAddCardSheet by remember { mutableStateOf(false) }
+    var pendingFrontUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingBackUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingFrontAutoCrop by remember { mutableStateOf(true) }
+    var pendingBackAutoCrop by remember { mutableStateOf(true) }
+    var activeScanTarget by remember { mutableStateOf(ScanTarget.NEW_CARD) }
+
+    val pagerState = rememberPagerState(
+        initialPage = 0,
+        pageCount = { state.groups.size.coerceAtLeast(1) }
+    )
+
+    val currentGroup: CardGroupEntity? = state.groups.getOrNull(pagerState.currentPage)
+        ?: state.groups.firstOrNull()
+
+    // Mostrar snackbars del ViewModel
+    LaunchedEffect(state.snackbarMessage) {
+        val msg = state.snackbarMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        viewModel.clearSnackbar()
+    }
+
+    // Botón atrás cierra primero el modo foco
+    BackHandler(enabled = state.focusedCard != null) {
+        viewModel.clearFocus()
+    }
+
+    // Launcher ML Kit Document Scanner (auto-recorte de perspectiva frente + reverso)
+    val scannerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
+            val pages = scanResult?.pages.orEmpty()
+            if (pages.isNotEmpty()) {
+                when (activeScanTarget) {
+                    ScanTarget.NEW_CARD -> {
+                        pendingFrontUri = pages.getOrNull(0)?.imageUri
+                        pendingBackUri = pages.getOrNull(1)?.imageUri
+                        // El Document Scanner ya entrega la tarjeta recortada y enderezada
+                        pendingFrontAutoCrop = false
+                        pendingBackAutoCrop = false
+                    }
+                    ScanTarget.ATTACH_BACK_TO_FOCUSED -> {
+                        val focusedId = state.focusedCardId
+                        val uri = pages.firstOrNull()?.imageUri
+                        if (focusedId != null && uri != null) {
+                            viewModel.attachSideImage(
+                                cardId = focusedId,
+                                isFront = false,
+                                uri = uri,
+                                applyAutoCrop = false
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Launchers de galería con recorte automático (CardAutoCropper)
+    val pickFrontGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            pendingFrontUri = uri
+            pendingFrontAutoCrop = true
+        }
+    }
+
+    val pickBackGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            pendingBackUri = uri
+            pendingBackAutoCrop = true
+        }
+    }
+
+    fun launchDocumentScanner(pageLimit: Int, target: ScanTarget) {
+        val act = activity ?: return
+        activeScanTarget = target
+        val options = GmsDocumentScannerOptions.Builder()
+            .setGalleryImportAllowed(true)
+            .setPageLimit(pageLimit)
+            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
+            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+            .build()
+        val scanner = GmsDocumentScanning.getClient(options)
+        scanner.getStartScanIntent(act)
+            .addOnSuccessListener { intentSender ->
+                scannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+            }
+            .addOnFailureListener { e ->
+                viewModel.showMessage("Escáner no disponible: ${e.localizedMessage ?: "usa Subir imagen"}")
+            }
+    }
+
+    TarjeteroTheme(darkTheme = state.isDarkTheme) {
+        val focusedCard = state.focusedCard
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Pantalla principal (cascada + swipe de grupos). Desaparece cuando hay tarjeta en foco.
+            AnimatedVisibility(
+                visible = focusedCard == null,
+                enter = fadeIn(),
+                exit = fadeOut() + scaleOut(targetScale = 0.94f)
+            ) {
+                Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    floatingActionButton = {
+                        if (currentGroup != null) {
+                            FloatingActionButton(
+                                onClick = {
+                                    pendingFrontUri = null
+                                    pendingBackUri = null
+                                    pendingFrontAutoCrop = true
+                                    pendingBackAutoCrop = true
+                                    showAddCardSheet = true
+                                },
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier.navigationBarsPadding()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "Agregar tarjeta"
+                                )
+                            }
+                        }
+                    }
+                ) { innerPadding ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .statusBarsPadding()
+                    ) {
+                        // Top bar limpia
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text(
+                                    text = "Tarjetero",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${state.allCards.size} tarjetas · Desliza para cambiar grupo",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = {
+                                    showSearchBar = !showSearchBar
+                                    if (!showSearchBar) viewModel.updateSearchQuery("")
+                                }) {
+                                    Icon(
+                                        imageVector = if (showSearchBar) Icons.Rounded.Close else Icons.Rounded.Search,
+                                        contentDescription = "Buscar"
+                                    )
+                                }
+                                IconButton(onClick = { showCreateGroupDialog = true }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CreateNewFolder,
+                                        contentDescription = "Nuevo grupo"
+                                    )
+                                }
+                                IconButton(onClick = { viewModel.toggleTheme() }) {
+                                    Icon(
+                                        imageVector = if (state.isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                        contentDescription = "Cambiar tema"
+                                    )
+                                }
+                            }
+                        }
+
+                        // Buscador opcional
+                        AnimatedVisibility(visible = showSearchBar) {
+                            OutlinedTextField(
+                                value = state.searchQuery,
+                                onValueChange = viewModel::updateSearchQuery,
+                                placeholder = { Text("Buscar por nombre, empresa, teléfono o texto OCR...") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 4.dp)
+                            )
+                        }
+
+                        // Selector horizontal de grupos con íconos (sincronizado con HorizontalPager)
+                        if (state.groups.isNotEmpty()) {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                itemsIndexed(state.groups, key = { _, g -> g.id }) { index, group ->
+                                    val isSelected = index == pagerState.currentPage
+                                    val accent = GroupIconCatalog.parseColor(group.accentColorHex)
+                                    val count = state.cardsByGroup[group.id]?.size ?: 0
+
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = if (isSelected) accent.copy(alpha = 0.20f)
+                                        else MaterialTheme.colorScheme.surfaceContainer,
+                                        border = BorderStroke(
+                                            width = if (isSelected) 1.5.dp else 1.dp,
+                                            color = if (isSelected) accent else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .combinedClickable(
+                                                onClick = {
+                                                    scope.launch { pagerState.animateScrollToPage(index) }
+                                                },
+                                                onLongClick = {
+                                                    editingGroup = group
+                                                }
+                                            )
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = GroupIconCatalog.iconFor(group.iconKey),
+                                                contentDescription = group.name,
+                                                tint = if (isSelected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = group.name,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (isSelected) MaterialTheme.colorScheme.onSurface
+                                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (isSelected) accent.copy(alpha = 0.28f)
+                                                        else MaterialTheme.colorScheme.surfaceContainerHighest
+                                                    )
+                                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                                            ) {
+                                                Text(
+                                                    text = count.toString(),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (isSelected) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Pager horizontal para swipe fluido de grupo en grupo
+                        if (state.groups.isNotEmpty()) {
+                            HorizontalPager(
+                                state = pagerState,
+                                modifier = Modifier.weight(1f)
+                            ) { pageIndex ->
+                                val group = state.groups.getOrNull(pageIndex) ?: return@HorizontalPager
+                                val groupCards = state.cardsByGroup[group.id].orEmpty()
+
+                                CardCascade3D(
+                                    cards = groupCards,
+                                    groupName = group.name,
+                                    onCardClick = { card -> viewModel.focusCard(card.id) },
+                                    onAddCardClick = {
+                                        pendingFrontUri = null
+                                        pendingBackUri = null
+                                        showAddCardSheet = true
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Vista en foco (las demás tarjetas desaparecen, giro 3D + panel inferior de contacto)
+            AnimatedVisibility(
+                visible = focusedCard != null,
+                enter = fadeIn() + scaleIn(initialScale = 0.94f),
+                exit = fadeOut() + scaleOut(targetScale = 0.94f)
+            ) {
+                if (focusedCard != null) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        FocusedCardOverlay(
+                            card = focusedCard,
+                            isFlipped = state.isCardFlipped,
+                            onClose = viewModel::clearFocus,
+                            onToggleFlip = viewModel::toggleFlip,
+                            onToggleFavorite = { viewModel.toggleFavorite(focusedCard) },
+                            onEditCard = { editingCard = focusedCard },
+                            onDeleteCard = { deletingCard = focusedCard },
+                            onReRunOcr = { viewModel.reRunOcr(focusedCard.id) },
+                            onAddOrReplaceBack = {
+                                launchDocumentScanner(pageLimit = 1, target = ScanTarget.ATTACH_BACK_TO_FOCUSED)
+                            },
+                            onCopyFeedback = { msg -> viewModel.showMessage(msg) }
+                        )
+
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(bottom = 12.dp)
+                        )
+                    }
+                }
+            }
+
+            // Indicador de carga mientras recorta y ejecuta OCR ML Kit
+            if (state.isProcessing) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.58f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        tonalElevation = 8.dp
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 28.dp, vertical = 22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator()
+                            Text(
+                                text = state.processingMessage.ifBlank { "Procesando..." },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Sheet para agregar tarjeta (escanear ambas caras o subir imágenes con auto-recorte)
+        if (showAddCardSheet && currentGroup != null) {
+            AddCardSheet(
+                groupName = currentGroup.name,
+                frontUri = pendingFrontUri,
+                backUri = pendingBackUri,
+                onScanBothSides = {
+                    launchDocumentScanner(pageLimit = 2, target = ScanTarget.NEW_CARD)
+                },
+                onPickFrontGallery = {
+                    pickFrontGalleryLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                onPickBackGallery = {
+                    pickBackGalleryLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                onClearFront = { pendingFrontUri = null },
+                onClearBack = { pendingBackUri = null },
+                onSaveCard = {
+                    val targetGroupId = currentGroup.id
+                    showAddCardSheet = false
+                    viewModel.createCardFromUris(
+                        groupId = targetGroupId,
+                        frontUri = pendingFrontUri,
+                        backUri = pendingBackUri,
+                        autoCropFront = pendingFrontAutoCrop,
+                        autoCropBack = pendingBackAutoCrop,
+                        focusAfterSave = true
+                    )
+                },
+                onDismiss = { showAddCardSheet = false }
+            )
+        }
+
+        // Diálogo crear grupo
+        if (showCreateGroupDialog) {
+            GroupEditorDialog(
+                existingGroup = null,
+                onDismiss = { showCreateGroupDialog = false },
+                onSave = { name, iconKey, colorHex ->
+                    viewModel.createGroup(name, iconKey, colorHex)
+                    showCreateGroupDialog = false
+                }
+            )
+        }
+
+        // Diálogo editar/eliminar grupo (manteniendo pulsado el chip del grupo)
+        editingGroup?.let { group ->
+            GroupEditorDialog(
+                existingGroup = group,
+                canDelete = state.groups.size > 1,
+                onDismiss = { editingGroup = null },
+                onSave = { name, iconKey, colorHex ->
+                    viewModel.updateGroup(group, name, iconKey, colorHex)
+                    editingGroup = null
+                },
+                onDelete = {
+                    viewModel.deleteGroup(group)
+                    editingGroup = null
+                }
+            )
+        }
+
+        // Diálogo editar campos del contacto
+        editingCard?.let { card ->
+            EditCardDialog(
+                card = card,
+                groups = state.groups,
+                onDismiss = { editingCard = null },
+                onSave = { updated ->
+                    viewModel.updateCard(updated)
+                    editingCard = null
+                }
+            )
+        }
+
+        // Confirmación eliminar tarjeta
+        deletingCard?.let { card ->
+            AlertDialog(
+                onDismissRequest = { deletingCard = null },
+                title = { Text("Eliminar tarjeta") },
+                text = { Text("¿Seguro que deseas eliminar \"${card.displayTitle}\"? Esta acción no se puede deshacer.") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            viewModel.deleteCard(card)
+                            deletingCard = null
+                        }
+                    ) {
+                        Text("Eliminar", color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deletingCard = null }) {
+                        Text("Cancelar")
+                    }
+                }
+            )
+        }
+    }
+}
