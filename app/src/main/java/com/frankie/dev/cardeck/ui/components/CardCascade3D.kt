@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddAPhoto
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.SwapVert
@@ -86,15 +87,28 @@ fun CardCascade3D(
         return
     }
 
-    if (settings.viewMode == CardViewMode.CAROUSEL) {
-        CardCarousel3D(
-            cards = cards,
-            groupName = groupName,
-            settings = settings,
-            onCardClick = onCardClick,
-            modifier = modifier
-        )
-        return
+    when (settings.viewMode) {
+        CardViewMode.CAROUSEL -> {
+            CardCarousel3D(
+                cards = cards,
+                groupName = groupName,
+                settings = settings,
+                onCardClick = onCardClick,
+                modifier = modifier
+            )
+            return
+        }
+        CardViewMode.VERTICAL_CAROUSEL -> {
+            CardVerticalCarousel3D(
+                cards = cards,
+                groupName = groupName,
+                settings = settings,
+                onCardClick = onCardClick,
+                modifier = modifier
+            )
+            return
+        }
+        CardViewMode.CASCADE -> Unit
     }
 
     val density = LocalDensity.current
@@ -336,7 +350,7 @@ fun CardCascade3D(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.SwapVert,
+                            imageVector = Icons.Rounded.Layers,
                             contentDescription = null,
                             tint = colors.accentContent,
                             modifier = Modifier.size(16.dp)
@@ -356,6 +370,189 @@ fun CardCascade3D(
 
 private fun lerp(start: Float, end: Float, fraction: Float): Float =
     start + (end - start) * fraction
+
+/**
+ * Carrusel vertical 3D:
+ * - La tarjeta enfocada permanece centrada con foco completo.
+ * - Las tarjetas vecinas se desplazan suavemente arriba y abajo con inclinación 3D en X y escala de profundidad.
+ * - Permite seguir deslizando horizontalmente para cambiar de carpeta.
+ */
+@Composable
+private fun CardVerticalCarousel3D(
+    cards: List<BusinessCardEntity>,
+    groupName: String,
+    settings: Cascade3DSettings,
+    onCardClick: (BusinessCardEntity) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val colors = CardeckColors.current
+
+    val n = cards.size
+    val focusProgress = remember(groupName) { Animatable(0f) }
+
+    LaunchedEffect(n) {
+        val clamped = focusProgress.value.coerceIn(0f, (n - 1).coerceAtLeast(0).toFloat())
+        focusProgress.snapTo(clamped.roundToInt().toFloat())
+    }
+
+    val activeIndex = focusProgress.value.roundToInt().coerceIn(0, (n - 1).coerceAtLeast(0))
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .pointerInput(n, settings.cardSpacingDp) {
+                if (n <= 1) return@pointerInput
+                val dragPerCardPx = max(160f, size.height * 0.34f)
+                detectVerticalDragGestures(
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        scope.launch {
+                            // Deslizar hacia arriba avanza a la siguiente tarjeta; hacia abajo retrocede
+                            val next = (focusProgress.value - dragAmount / dragPerCardPx)
+                                .coerceIn(0f, (n - 1).toFloat())
+                            focusProgress.snapTo(next)
+                        }
+                    },
+                    onDragEnd = {
+                        scope.launch {
+                            val target = focusProgress.value.roundToInt()
+                                .coerceIn(0, n - 1)
+                                .toFloat()
+                            focusProgress.animateTo(
+                                targetValue = target,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch {
+                            val target = focusProgress.value.roundToInt()
+                                .coerceIn(0, n - 1)
+                                .toFloat()
+                            focusProgress.animateTo(target)
+                        }
+                    }
+                )
+            }
+    ) {
+        val horizontalPadding = 22.dp
+        val availableWidthDp = (maxWidth - horizontalPadding * 2).coerceAtLeast(140.dp)
+        val maxCardHeightDp = (maxHeight * 0.44f).coerceAtLeast(190.dp)
+        val baseCardHeightDp = minOf(maxCardHeightDp, availableWidthDp / BUSINESS_CARD_ASPECT_RATIO)
+        val spacingFactor = (settings.cardSpacingDp / 58f).coerceIn(0.60f, 1.45f)
+        val stepYPx = with(density) { (baseCardHeightDp * 0.80f * spacingFactor).toPx() }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = 44.dp)
+        ) {
+            cards.forEachIndexed { index, card ->
+                val rel = index - focusProgress.value
+                val absRel = abs(rel)
+                if (absRel > 2.4f) return@forEachIndexed
+
+                val cardAspect = remember(card.frontImagePath, card.backImagePath) {
+                    val resolved = card.frontImagePath?.takeIf { File(it).exists() }
+                        ?: card.backImagePath?.takeIf { File(it).exists() }
+                    readImageAspectRatio(resolved)
+                }
+                val fittedCardWidthDp = minOf(availableWidthDp, maxCardHeightDp * cardAspect)
+
+                val depthScaleDrop = (settings.depthScaleStep * 3.8f).coerceIn(0.06f, 0.24f)
+                val scale = (1f - absRel * depthScaleDrop).coerceIn(0.72f, 1f)
+                // Curvatura tipo rueda vertical: la tarjeta superior inclina hacia atrás arriba, la inferior hacia atrás abajo
+                val wheelTilt = (-rel * (settings.depthTiltStepDeg * 3.2f + 10f)).coerceIn(-38f, 38f)
+                val baseTilt = -(settings.baseTiltDeg * 0.25f)
+                val rotationX3d = (wheelTilt + baseTilt).coerceIn(-42f, 42f)
+                val translationYPx = rel * stepYPx
+                val alphaValue = (1f - max(0f, absRel - 1.15f) * 0.72f).coerceIn(0.18f, 1f)
+                val elevationDp = (22f - absRel * 9f).coerceAtLeast(3f)
+                val isFocusedCard = index == activeIndex && absRel < 0.25f
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .width(fittedCardWidthDp)
+                        .zIndex(10f - absRel)
+                        .graphicsLayer {
+                            translationY = translationYPx
+                            scaleX = scale
+                            scaleY = scale
+                            rotationX = rotationX3d
+                            cameraDistance = settings.cameraDistance * density.density
+                            transformOrigin = TransformOrigin(0.5f, 0.5f)
+                            shadowElevation = with(density) { elevationDp.dp.toPx() }
+                            shape = RoundedCornerShape(20.dp)
+                            clip = true
+                            alpha = alphaValue
+                        }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            if (isFocusedCard) {
+                                onCardClick(card)
+                            } else {
+                                scope.launch {
+                                    focusProgress.animateTo(
+                                        targetValue = index.toFloat(),
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                ) {
+                    BusinessCardFace(
+                        card = card,
+                        isBackSide = false,
+                        showOverlayHeader = !isFocusedCard || card.frontImagePath.isNullOrBlank(),
+                        adaptiveAspectRatio = true
+                    )
+                }
+            }
+
+            if (n > 1) {
+                Surface(
+                    shape = CircleShape,
+                    color = colors.surfaceCard.copy(alpha = 0.92f),
+                    contentColor = colors.textPrimary,
+                    border = BorderStroke(1.dp, colors.outlineGhost),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 0.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SwapVert,
+                            contentDescription = null,
+                            tint = colors.accentContent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "${activeIndex + 1} / $n · Desliza verticalmente",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textMuted,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
 
 /**
  * Carrusel horizontal 3D con la misma estética de tarjetas:

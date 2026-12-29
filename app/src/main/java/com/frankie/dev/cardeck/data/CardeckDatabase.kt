@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [CardGroupEntity::class, BusinessCardEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class CardeckDatabase : RoomDatabase() {
@@ -30,6 +30,17 @@ abstract class CardeckDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE business_cards ADD COLUMN cardUid TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_business_cards_cardUid ON business_cards(cardUid)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): CardeckDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -37,7 +48,7 @@ abstract class CardeckDatabase : RoomDatabase() {
                     CardeckDatabase::class.java,
                     "cardeck.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

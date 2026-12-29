@@ -10,8 +10,10 @@ import com.frankie.dev.cardeck.data.BusinessCardEntity
 import com.frankie.dev.cardeck.data.CardGroupEntity
 import com.frankie.dev.cardeck.data.CardImageStorage
 import com.frankie.dev.cardeck.data.CardShareManager
+import com.frankie.dev.cardeck.data.CardUidGenerator
 import com.frankie.dev.cardeck.data.CardeckBackupManager
 import com.frankie.dev.cardeck.data.CardeckDatabase
+import com.frankie.dev.cardeck.data.SharedCardPayload
 import com.frankie.dev.cardeck.ocr.CardAutoCropper
 import com.frankie.dev.cardeck.ocr.CardOcrProcessor
 import com.frankie.dev.cardeck.ocr.CardQrProcessor
@@ -35,6 +37,14 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+data class PendingCardImport(
+    val uri: Uri,
+    val payload: SharedCardPayload,
+    val resolvedUid: String,
+    val matchingCard: BusinessCardEntity? = null,
+    val forceCreateNew: Boolean = false
+)
 
 data class CardeckUiState(
     val groups: List<CardGroupEntity> = emptyList(),
@@ -67,8 +77,8 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
     private val appearancePrefs = AppearancePreferences(application)
     private val cascadePrefs = Cascade3DPreferences(application)
 
-    private val _pendingImportCardUri = MutableStateFlow<Uri?>(null)
-    val pendingImportCardUri: StateFlow<Uri?> = _pendingImportCardUri.asStateFlow()
+    private val _pendingCardImport = MutableStateFlow<PendingCardImport?>(null)
+    val pendingCardImport: StateFlow<PendingCardImport?> = _pendingCardImport.asStateFlow()
 
     val transferState: StateFlow<CardTransferState> = nearbyTransfer.state
     val isRelayConfigured: Boolean get() = relayClient.isConfigured
@@ -168,6 +178,19 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         ensureDefaultGroups()
+        backfillMissingCardUids()
+    }
+
+    private fun backfillMissingCardUids() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val cards = dao.getAllCardsSnapshot()
+            for (card in cards) {
+                if (card.cardUid.isBlank()) {
+                    val uid = CardUidGenerator.generate(card.phones)
+                    dao.updateCard(card.copy(cardUid = uid))
+                }
+            }
+        }
     }
 
     private fun ensureDefaultGroups() {
@@ -295,15 +318,65 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun requestImportCard(uri: Uri) {
-        _pendingImportCardUri.value = uri
+        viewModelScope.launch {
+            _processingState.value = true to "Leyendo tarjeta (.cardeck)..."
+            try {
+                val payload = shareManager.inspectSharedCard(uri)
+                val resolvedUid = CardUidGenerator.generate(
+                    phones = payload.phones,
+                    existingUid = payload.cardUid
+                )
+                val existingCards = withContext(Dispatchers.IO) { dao.getAllCardsSnapshot() }
+                val match = CardUidGenerator.findMatchingCard(
+                    incomingUid = payload.cardUid.ifBlank { resolvedUid },
+                    incomingPhones = payload.phones,
+                    existingCards = existingCards
+                )
+                _pendingCardImport.value = PendingCardImport(
+                    uri = uri,
+                    payload = payload,
+                    resolvedUid = resolvedUid,
+                    matchingCard = match,
+                    forceCreateNew = false
+                )
+            } catch (e: Exception) {
+                _snackbarMessage.value = "No se pudo leer la tarjeta: ${e.message ?: "archivo inválido"}"
+            } finally {
+                _processingState.value = false to ""
+            }
+        }
+    }
+
+    fun chooseImportAsNewCard() {
+        _pendingCardImport.update { it?.copy(forceCreateNew = true) }
     }
 
     fun dismissImportCard() {
-        _pendingImportCardUri.value = null
+        _pendingCardImport.value = null
+    }
+
+    fun updateExistingCardFromImport(pending: PendingCardImport, focusAfterUpdate: Boolean = true) {
+        val existing = pending.matchingCard ?: return
+        _pendingCardImport.value = null
+        viewModelScope.launch {
+            _processingState.value = true to "Actualizando tarjeta..."
+            try {
+                val updated = shareManager.updateExistingCardFromUri(pending.uri, existing)
+                if (focusAfterUpdate) {
+                    _isCardFlipped.value = false
+                    _focusedCardId.value = updated.id
+                }
+                _snackbarMessage.value = "Tarjeta \"${updated.displayTitle}\" actualizada"
+            } catch (e: Exception) {
+                _snackbarMessage.value = "No se pudo actualizar: ${e.message ?: "archivo inválido"}"
+            } finally {
+                _processingState.value = false to ""
+            }
+        }
     }
 
     fun importSharedCard(uri: Uri, targetGroupId: Long, focusAfterImport: Boolean = true) {
-        _pendingImportCardUri.value = null
+        _pendingCardImport.value = null
         viewModelScope.launch {
             _processingState.value = true to "Importando tarjeta..."
             try {
@@ -387,7 +460,7 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
                     try {
                         val res = relayClient.downloadCardPackage(link)
                         res.onSuccess { uri ->
-                            _pendingImportCardUri.value = uri
+                            requestImportCard(uri)
                         }.onFailure { err ->
                             _snackbarMessage.value = err.message ?: "Error al descargar tarjeta desde la nube"
                         }
@@ -422,7 +495,7 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
     fun consumeReceivedTransfer(uri: Uri) {
         nearbyTransfer.cancel()
         lastReceiveSessionToken = null
-        _pendingImportCardUri.value = uri
+        requestImportCard(uri)
     }
 
     fun cancelTransfer() {
@@ -566,7 +639,9 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
                 }
 
                 val parsed = ocrResult.parsed
+                val generatedUid = CardUidGenerator.generate(parsed.phones)
                 val newCard = BusinessCardEntity(
+                    cardUid = generatedUid,
                     groupId = groupId,
                     groupIdsJson = BusinessCardEntity.encodeLongList(listOf(groupId)),
                     frontImagePath = frontPath,
@@ -639,14 +714,17 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
                 val ocr = ocrProcessor.processCardSides(updatedFront, updatedBack)
                 val parsed = ocr.parsed
 
+                val mergedPhones = (card.phones + parsed.phones).distinct()
+                val mergedUid = CardUidGenerator.generate(mergedPhones, existingUid = card.cardUid)
                 val merged = card.copy(
+                    cardUid = mergedUid,
                     frontImagePath = updatedFront,
                     backImagePath = updatedBack,
                     accentColorHex = updatedAccent,
                     fullName = card.fullName.ifBlank { parsed.fullName },
                     jobTitle = card.jobTitle.ifBlank { parsed.jobTitle },
                     company = card.company.ifBlank { parsed.company },
-                    phonesJson = BusinessCardEntity.encodeStringList((card.phones + parsed.phones).distinct()),
+                    phonesJson = BusinessCardEntity.encodeStringList(mergedPhones),
                     emailsJson = BusinessCardEntity.encodeStringList((card.emails + parsed.emails).distinct()),
                     websitesJson = BusinessCardEntity.encodeStringList((card.websites + parsed.websites).distinct()),
                     socialsJson = BusinessCardEntity.encodeStringList((card.socials + parsed.socials).distinct()),
@@ -673,12 +751,15 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
                 val card = dao.getCardById(cardId) ?: return@launch
                 val ocr = ocrProcessor.processCardSides(card.frontImagePath, card.backImagePath)
                 val parsed = ocr.parsed
+                val resolvedPhones = parsed.phones.ifEmpty { card.phones }
+                val resolvedUid = CardUidGenerator.generate(resolvedPhones, existingUid = card.cardUid)
                 dao.updateCard(
                     card.copy(
+                        cardUid = resolvedUid,
                         fullName = parsed.fullName.ifBlank { card.fullName },
                         jobTitle = parsed.jobTitle.ifBlank { card.jobTitle },
                         company = parsed.company.ifBlank { card.company },
-                        phonesJson = BusinessCardEntity.encodeStringList(parsed.phones.ifEmpty { card.phones }),
+                        phonesJson = BusinessCardEntity.encodeStringList(resolvedPhones),
                         emailsJson = BusinessCardEntity.encodeStringList(parsed.emails.ifEmpty { card.emails }),
                         websitesJson = BusinessCardEntity.encodeStringList(parsed.websites.ifEmpty { card.websites }),
                         socialsJson = BusinessCardEntity.encodeStringList(parsed.socials.ifEmpty { card.socials }),
@@ -737,7 +818,16 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
             ) {
                 dao.insertGroupIfAbsent(CardGroupEntity.uncategorized())
             }
-            dao.updateCard(updated.copy(updatedAt = System.currentTimeMillis()))
+            val resolvedUid = CardUidGenerator.generate(
+                phones = updated.phones,
+                existingUid = updated.cardUid
+            )
+            dao.updateCard(
+                updated.copy(
+                    cardUid = resolvedUid,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
             _snackbarMessage.value = "Contacto actualizado"
         }
     }

@@ -1,9 +1,14 @@
 package com.frankie.dev.cardeck.ui.components
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,12 +27,14 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
@@ -41,21 +48,32 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.frankie.dev.cardeck.data.CardGroupEntity
 import com.frankie.dev.cardeck.ui.model.GroupIconCatalog
 import com.frankie.dev.cardeck.ui.theme.AccentContrastUtils
 import com.frankie.dev.cardeck.ui.theme.CardeckColors
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 @Composable
 fun GroupEditorDialog(
@@ -282,8 +300,62 @@ fun ReorderGroupsDialog(
     onSaveOrder: (List<Long>) -> Unit
 ) {
     val colors = CardeckColors.current
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
     val items = remember(groups) {
         mutableStateListOf<CardGroupEntity>().apply { addAll(groups) }
+    }
+
+    var draggedItemId by remember { mutableStateOf<Long?>(null) }
+    var draggedDistance by remember { mutableFloatStateOf(0f) }
+
+    val handleHitWidthPx = with(density) { 52.dp.toPx() }
+    val buttonsHitWidthPx = with(density) { 80.dp.toPx() }
+    val autoScrollEdgePx = with(density) { 44.dp.toPx() }
+
+    fun handleDragDelta(dy: Float, pointerY: Float, viewportHeight: Float) {
+        val currentId = draggedItemId ?: return
+        val currentIndex = items.indexOfFirst { it.id == currentId }
+        if (currentIndex == -1) return
+
+        draggedDistance += dy
+        if (currentIndex == 0 && draggedDistance < -24f) {
+            draggedDistance = -24f
+        } else if (currentIndex == items.lastIndex && draggedDistance > 24f) {
+            draggedDistance = 24f
+        }
+
+        val visibleItems = listState.layoutInfo.visibleItemsInfo
+        val currentInfo = visibleItems.firstOrNull { it.key == currentId } ?: return
+        val draggedCenterY = currentInfo.offset + currentInfo.size / 2f + draggedDistance
+
+        if (draggedDistance > 0f && currentIndex < items.lastIndex) {
+            val nextInfo = visibleItems.firstOrNull { it.index == currentInfo.index + 1 }
+            if (nextInfo != null && draggedCenterY > nextInfo.offset + nextInfo.size / 2f) {
+                val step = (nextInfo.offset - currentInfo.offset).toFloat()
+                val moved = items.removeAt(currentIndex)
+                items.add(currentIndex + 1, moved)
+                draggedDistance -= step
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+        } else if (draggedDistance < 0f && currentIndex > 0) {
+            val prevInfo = visibleItems.firstOrNull { it.index == currentInfo.index - 1 }
+            if (prevInfo != null && draggedCenterY < prevInfo.offset + prevInfo.size / 2f) {
+                val step = (prevInfo.offset - currentInfo.offset).toFloat()
+                val moved = items.removeAt(currentIndex)
+                items.add(currentIndex - 1, moved)
+                draggedDistance -= step
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+        }
+
+        if (pointerY < autoScrollEdgePx && dy < 0f && listState.canScrollBackward) {
+            scope.launch { listState.scrollBy(-18f) }
+        } else if (pointerY > viewportHeight - autoScrollEdgePx && dy > 0f && listState.canScrollForward) {
+            scope.launch { listState.scrollBy(18f) }
+        }
     }
 
     AlertDialog(
@@ -300,7 +372,7 @@ fun ReorderGroupsDialog(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Usa las flechas para cambiar el orden",
+                    text = "Arrastra o usa las flechas para cambiar el orden",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textMuted
                 )
@@ -308,25 +380,120 @@ fun ReorderGroupsDialog(
         },
         text = {
             LazyColumn(
+                state = listState,
+                userScrollEnabled = draggedItemId == null,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 360.dp),
+                    .heightIn(max = 360.dp)
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            val viewportWidth = size.width.toFloat()
+                            val viewportHeight = size.height.toFloat()
+
+                            // No interceptar las flechas de subir/bajar a la derecha
+                            if (down.position.x >= viewportWidth - buttonsHitWidthPx) return@awaitEachGesture
+
+                            val touchY = down.position.y.toInt() + listState.layoutInfo.viewportStartOffset
+                            val touchedItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                                touchY in info.offset..(info.offset + info.size)
+                            } ?: return@awaitEachGesture
+                            val targetId = touchedItem.key as? Long ?: return@awaitEachGesture
+
+                            val isOnHandle = down.position.x <= handleHitWidthPx
+                            val pointerId = down.id
+                            var lastY = down.position.y
+
+                            if (!isOnHandle) {
+                                // En el cuerpo de la fila, activar drag & drop tras pulsación prolongada
+                                val longPressMs = viewConfiguration.longPressTimeoutMillis
+                                val touchSlop = viewConfiguration.touchSlop
+                                var cancelled = false
+                                val exitedEarly = withTimeoutOrNull(longPressMs) {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val change = event.changes.firstOrNull { it.id == pointerId }
+                                        if (change == null || !change.pressed) {
+                                            cancelled = true
+                                            return@withTimeoutOrNull true
+                                        }
+                                        val dx = change.position.x - down.position.x
+                                        val dy = change.position.y - down.position.y
+                                        if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
+                                            cancelled = true
+                                            return@withTimeoutOrNull true
+                                        }
+                                        lastY = change.position.y
+                                    }
+                                }
+                                if (exitedEarly != null || cancelled) return@awaitEachGesture
+                            }
+
+                            draggedItemId = targetId
+                            draggedDistance = 0f
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        break
+                                    }
+                                    val dy = change.position.y - lastY
+                                    lastY = change.position.y
+                                    change.consume()
+                                    if (dy != 0f) {
+                                        handleDragDelta(dy, change.position.y, viewportHeight)
+                                    }
+                                }
+                            } finally {
+                                draggedItemId = null
+                                draggedDistance = 0f
+                            }
+                        }
+                    },
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 itemsIndexed(items, key = { _, g -> g.id }) { index, group ->
                     val accent = GroupIconCatalog.parseColor(group.accentColorHex, colors.accent)
+                    val isDragging = draggedItemId == group.id
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = colors.surfaceElevated,
-                        border = BorderStroke(1.dp, colors.outlineGhost),
-                        modifier = Modifier.fillMaxWidth()
+                        color = if (isDragging) colors.accentSoft else colors.surfaceElevated,
+                        border = BorderStroke(
+                            width = if (isDragging) 1.5.dp else 1.dp,
+                            color = if (isDragging) colors.accentOutline else colors.outlineGhost
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem(
+                                placementSpec = if (isDragging) null else spring(
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
+                            .zIndex(if (isDragging) 1f else 0f)
+                            .graphicsLayer {
+                                translationY = if (isDragging) draggedDistance else 0f
+                                scaleX = if (isDragging) 1.02f else 1f
+                                scaleY = if (isDragging) 1.02f else 1f
+                                shadowElevation = if (isDragging) with(density) { 10.dp.toPx() } else 0f
+                            }
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DragHandle,
+                                contentDescription = "Arrastrar para reordenar",
+                                tint = if (isDragging) colors.accentContent else colors.textMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
                             Box(
                                 modifier = Modifier
                                     .size(34.dp)
@@ -341,7 +508,7 @@ fun ReorderGroupsDialog(
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(12.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
                             Text(
                                 text = group.name,
                                 style = MaterialTheme.typography.bodyMedium,

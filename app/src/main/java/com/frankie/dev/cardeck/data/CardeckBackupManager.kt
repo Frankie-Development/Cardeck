@@ -35,6 +35,7 @@ data class BackupGroup(
 
 @Serializable
 data class BackupCard(
+    val cardUid: String = "",
     val groupId: Long,
     val groupIdsJson: String = "[]",
     val frontImageEntry: String? = null,
@@ -115,6 +116,7 @@ class CardeckBackupManager(
                 }
 
                 BackupCard(
+                    cardUid = card.cardUid.ifBlank { CardUidGenerator.generate(card.phones) },
                     groupId = card.groupId,
                     groupIdsJson = card.groupIdsJson,
                     frontImageEntry = frontEntry,
@@ -246,8 +248,12 @@ class CardeckBackupManager(
                 val frontPath = bc.frontImageEntry?.let { extractedImages[it]?.absolutePath }
                 val backPath = bc.backImageEntry?.let { extractedImages[it]?.absolutePath }
 
+                val resolvedCardUid = bc.cardUid.ifBlank {
+                    CardUidGenerator.generate(BusinessCardEntity.decodeStringList(bc.phonesJson))
+                }
                 dao.insertCard(
                     BusinessCardEntity(
+                        cardUid = resolvedCardUid,
                         groupId = primaryGroupId,
                         groupIdsJson = BusinessCardEntity.encodeLongList(mappedGroupIds),
                         frontImagePath = frontPath,

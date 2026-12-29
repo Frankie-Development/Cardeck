@@ -29,10 +29,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,13 +41,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
-import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.ViewInAr
+import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -94,6 +96,7 @@ import com.frankie.dev.cardeck.ui.components.PerspectiveSettingsSheet
 import com.frankie.dev.cardeck.ui.components.ReorderGroupsDialog
 import com.frankie.dev.cardeck.ui.components.SettingsScreen
 import com.frankie.dev.cardeck.ui.components.UpdateAvailableDialog
+import com.frankie.dev.cardeck.ui.components.viewModeIcon
 import com.frankie.dev.cardeck.ui.model.CardViewMode
 import com.frankie.dev.cardeck.ui.model.GroupIconCatalog
 import com.frankie.dev.cardeck.ui.theme.CardeckColors
@@ -117,7 +120,7 @@ private enum class ScanTarget {
 @Composable
 fun CardeckApp(viewModel: CardeckViewModel) {
     val state by viewModel.uiState.collectAsState()
-    val pendingImportCardUri by viewModel.pendingImportCardUri.collectAsState()
+    val pendingCardImport by viewModel.pendingCardImport.collectAsState()
     val transferState by viewModel.transferState.collectAsState()
     val updateState by AppUpdateManager.state.collectAsState()
     val context = LocalContext.current
@@ -142,12 +145,35 @@ fun CardeckApp(viewModel: CardeckViewModel) {
     var pendingBackAutoCrop by remember { mutableStateOf(true) }
     var activeScanTarget by remember { mutableStateOf(ScanTarget.NEW_CARD) }
 
-    val pagerState = rememberPagerState(
+    val isHorizontalCarousel = state.cascadeSettings.viewMode == CardViewMode.CAROUSEL
+    val horizontalPagerState = rememberPagerState(
         initialPage = 0,
         pageCount = { state.groups.size.coerceAtLeast(1) }
     )
+    val verticalPagerState = rememberPagerState(
+        initialPage = 0,
+        pageCount = { state.groups.size.coerceAtLeast(1) }
+    )
+    val activePagerState = if (isHorizontalCarousel) verticalPagerState else horizontalPagerState
+    val groupRowState = rememberLazyListState()
 
-    val currentGroup: CardGroupEntity? = state.groups.getOrNull(pagerState.currentPage)
+    LaunchedEffect(isHorizontalCarousel) {
+        val targetPage = if (isHorizontalCarousel) {
+            horizontalPagerState.currentPage
+        } else {
+            verticalPagerState.currentPage
+        }.coerceIn(0, (state.groups.size - 1).coerceAtLeast(0))
+        activePagerState.scrollToPage(targetPage)
+    }
+
+    LaunchedEffect(activePagerState.currentPage, isAllCardsMode, state.searchQuery) {
+        if (!isAllCardsMode && state.searchQuery.isBlank() && state.groups.isNotEmpty()) {
+            val target = activePagerState.currentPage.coerceIn(0, state.groups.lastIndex)
+            groupRowState.animateScrollToItem(target)
+        }
+    }
+
+    val currentGroup: CardGroupEntity? = state.groups.getOrNull(activePagerState.currentPage)
         ?: state.groups.firstOrNull()
     val addCardTargetGroup: CardGroupEntity? = when {
         currentGroup != null && !currentGroup.isUncategorized -> currentGroup
@@ -406,68 +432,82 @@ fun CardeckApp(viewModel: CardeckViewModel) {
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding)
-                            .statusBarsPadding()
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                                .padding(start = 20.dp, end = 10.dp, top = 8.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 6.dp)
+                            ) {
                                 Text(
                                     text = "Cardeck",
                                     style = MaterialTheme.typography.headlineSmall,
                                     color = colors.textPrimary,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 val subtitleText = when {
-                                    isAllCardsMode -> "${state.allCards.size} tarjetas · Mostrando todas las carpetas"
+                                    isAllCardsMode -> "${state.allCards.size} tarjetas · Todas las carpetas"
                                     state.cascadeSettings.viewMode == CardViewMode.CAROUSEL ->
-                                        "${state.allCards.size} tarjetas · Carrusel horizontal"
+                                        "${state.allCards.size} tarjetas · Desliza ↕ para cambiar grupo"
+                                    state.cascadeSettings.viewMode == CardViewMode.VERTICAL_CAROUSEL ->
+                                        "${state.allCards.size} tarjetas · Carrusel vertical"
                                     else -> "${state.allCards.size} tarjetas · Desliza para cambiar grupo"
                                 }
                                 Text(
                                     text = subtitleText,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = colors.textMuted
+                                    color = colors.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
 
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { launchTransferQrScanner() }) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.QrCodeScanner,
-                                        contentDescription = "Recibir tarjeta por QR",
-                                        tint = colors.textPrimary
-                                    )
-                                }
-                                IconButton(onClick = {
-                                    showSearchBar = !showSearchBar
-                                    if (!showSearchBar) viewModel.updateSearchQuery("")
-                                }) {
+                                IconButton(
+                                    onClick = {
+                                        showSearchBar = !showSearchBar
+                                        if (!showSearchBar) viewModel.updateSearchQuery("")
+                                    },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
                                     Icon(
                                         imageVector = if (showSearchBar) Icons.Rounded.Close else Icons.Rounded.Search,
                                         contentDescription = "Buscar",
                                         tint = colors.textPrimary
                                     )
                                 }
-                                IconButton(onClick = { showPerspectiveSheet = true }) {
+                                IconButton(
+                                    onClick = { showPerspectiveSheet = true },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.ViewInAr,
-                                        contentDescription = "Ajustar perspectiva 3D",
+                                        imageVector = viewModeIcon(state.cascadeSettings.viewMode),
+                                        contentDescription = "Ajustar vista y perspectiva 3D",
                                         tint = colors.textPrimary
                                     )
                                 }
-                                IconButton(onClick = { showCreateGroupDialog = true }) {
+                                IconButton(
+                                    onClick = { showCreateGroupDialog = true },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
                                     Icon(
                                         imageVector = Icons.Rounded.CreateNewFolder,
                                         contentDescription = "Nuevo grupo",
                                         tint = colors.textPrimary
                                     )
                                 }
-                                IconButton(onClick = { showSettingsScreen = true }) {
+                                IconButton(
+                                    onClick = { showSettingsScreen = true },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Settings,
                                         contentDescription = "Configuración",
@@ -523,12 +563,13 @@ fun CardeckApp(viewModel: CardeckViewModel) {
                         val isGlobalSearch = state.searchQuery.isNotBlank()
                         if (state.groups.isNotEmpty()) {
                             LazyRow(
-                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                                state = groupRowState,
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 itemsIndexed(state.groups, key = { _, g -> g.id }) { index, group ->
-                                    val isSelected = !isGlobalSearch && !isAllCardsMode && index == pagerState.currentPage
+                                    val isSelected = !isGlobalSearch && !isAllCardsMode && index == activePagerState.currentPage
                                     val accent = GroupIconCatalog.parseColor(group.accentColorHex, colors.accent)
                                     val count = state.cardsByGroup[group.id]?.size ?: 0
 
@@ -548,13 +589,13 @@ fun CardeckApp(viewModel: CardeckViewModel) {
                                                         viewModel.updateSearchQuery("")
                                                         showSearchBar = false
                                                         isAllCardsMode = false
-                                                        scope.launch { pagerState.animateScrollToPage(index) }
+                                                        scope.launch { activePagerState.animateScrollToPage(index) }
                                                     } else if (isSelected) {
                                                         // Volver a tocar la carpeta activa la deselecciona para ver todas las tarjetas
                                                         isAllCardsMode = true
                                                     } else {
                                                         isAllCardsMode = false
-                                                        scope.launch { pagerState.animateScrollToPage(index) }
+                                                        scope.launch { activePagerState.animateScrollToPage(index) }
                                                     }
                                                 },
                                                 onLongClick = {
@@ -698,25 +739,48 @@ fun CardeckApp(viewModel: CardeckViewModel) {
                                 modifier = Modifier.weight(1f)
                             )
                         } else if (state.groups.isNotEmpty()) {
-                            HorizontalPager(
-                                state = pagerState,
-                                userScrollEnabled = state.cascadeSettings.viewMode != CardViewMode.CAROUSEL,
-                                modifier = Modifier.weight(1f)
-                            ) { pageIndex ->
-                                val group = state.groups.getOrNull(pageIndex) ?: return@HorizontalPager
-                                val groupCards = state.cardsByGroup[group.id].orEmpty()
+                            if (isHorizontalCarousel) {
+                                VerticalPager(
+                                    state = verticalPagerState,
+                                    userScrollEnabled = true,
+                                    modifier = Modifier.weight(1f)
+                                ) { pageIndex ->
+                                    val group = state.groups.getOrNull(pageIndex) ?: return@VerticalPager
+                                    val groupCards = state.cardsByGroup[group.id].orEmpty()
 
-                                CardCascade3D(
-                                    cards = groupCards,
-                                    groupName = group.name,
-                                    settings = state.cascadeSettings,
-                                    onCardClick = { card -> viewModel.focusCard(card.id) },
-                                    onAddCardClick = {
-                                        pendingFrontUri = null
-                                        pendingBackUri = null
-                                        showAddCardSheet = true
-                                    }
-                                )
+                                    CardCascade3D(
+                                        cards = groupCards,
+                                        groupName = group.name,
+                                        settings = state.cascadeSettings,
+                                        onCardClick = { card -> viewModel.focusCard(card.id) },
+                                        onAddCardClick = {
+                                            pendingFrontUri = null
+                                            pendingBackUri = null
+                                            showAddCardSheet = true
+                                        }
+                                    )
+                                }
+                            } else {
+                                HorizontalPager(
+                                    state = horizontalPagerState,
+                                    userScrollEnabled = true,
+                                    modifier = Modifier.weight(1f)
+                                ) { pageIndex ->
+                                    val group = state.groups.getOrNull(pageIndex) ?: return@HorizontalPager
+                                    val groupCards = state.cardsByGroup[group.id].orEmpty()
+
+                                    CardCascade3D(
+                                        cards = groupCards,
+                                        groupName = group.name,
+                                        settings = state.cascadeSettings,
+                                        onCardClick = { card -> viewModel.focusCard(card.id) },
+                                        onAddCardClick = {
+                                            pendingFrontUri = null
+                                            pendingBackUri = null
+                                            showAddCardSheet = true
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -991,65 +1055,174 @@ fun CardeckApp(viewModel: CardeckViewModel) {
             )
         }
 
-        pendingImportCardUri?.let { importUri ->
-            val importOptions = listOf(CardGroupEntity.uncategorized()) + state.normalGroups
-            AlertDialog(
-                onDismissRequest = { viewModel.dismissImportCard() },
-                containerColor = colors.surfaceCard,
-                titleContentColor = colors.textPrimary,
-                textContentColor = colors.textPrimary,
-                title = {
-                    Text(
-                        text = "Importar tarjeta (.cardeck)",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "Elige en qué carpeta guardar la tarjeta recibida:",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textMuted
+        pendingCardImport?.let { pending ->
+            val matching = pending.matchingCard
+            if (matching != null && !pending.forceCreateNew) {
+                AlertDialog(
+                    onDismissRequest = { viewModel.dismissImportCard() },
+                    containerColor = colors.surfaceCard,
+                    titleContentColor = colors.textPrimary,
+                    textContentColor = colors.textPrimary,
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Update,
+                            contentDescription = null,
+                            tint = colors.accentContent,
+                            modifier = Modifier.size(28.dp)
                         )
-                        importOptions.forEach { group ->
-                            val groupAccent = GroupIconCatalog.parseColor(group.accentColorHex, colors.accent)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(colors.surfaceElevated)
-                                    .clickable {
-                                        showSettingsScreen = false
-                                        viewModel.importSharedCard(importUri, group.id, focusAfterImport = true)
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    },
+                    title = {
+                        Text(
+                            text = "Tarjeta ya existente",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "Ya tienes registrada una tarjeta con el mismo ID. ¿Deseas actualizarla con los datos recibidos o guardarla como una tarjeta nueva?",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textMuted
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = colors.surfaceElevated,
+                                border = BorderStroke(1.dp, colors.outlineGhost),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(
-                                    imageVector = GroupIconCatalog.iconFor(group.iconKey),
-                                    contentDescription = null,
-                                    tint = if (group.isUncategorized) colors.textMuted else groupAccent,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = group.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.textPrimary,
-                                    fontWeight = FontWeight.Medium
-                                )
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "En tu tarjetero: ${matching.displayTitle}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.textPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val incomingTitle = pending.payload.displayTitle
+                                    if (!incomingTitle.equals(matching.displayTitle, ignoreCase = true)) {
+                                        Text(
+                                            text = "Recibida: $incomingTitle",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.accentContent,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = "ID: ${pending.resolvedUid}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.textMuted
+                                    )
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        showSettingsScreen = false
+                                        viewModel.updateExistingCardFromImport(pending, focusAfterUpdate = true)
+                                    },
+                                    colors = CardeckColors.filledButtonColors(),
+                                    border = CardeckColors.filledButtonBorder(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Actualizar tarjeta")
+                                }
+                                FilledTonalButton(
+                                    onClick = { viewModel.chooseImportAsNewCard() },
+                                    colors = CardeckColors.tonalButtonColors(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Guardar como tarjeta nueva")
+                                }
                             }
                         }
+                    },
+                    confirmButton = {},
+                    dismissButton = {
+                        TextButton(onClick = { viewModel.dismissImportCard() }) {
+                            Text("Cancelar", color = colors.textMuted)
+                        }
                     }
-                },
-                confirmButton = {},
-                dismissButton = {
-                    TextButton(onClick = { viewModel.dismissImportCard() }) {
-                        Text("Cancelar", color = colors.textMuted)
+                )
+            } else {
+                val importOptions = listOf(CardGroupEntity.uncategorized()) + state.normalGroups
+                AlertDialog(
+                    onDismissRequest = { viewModel.dismissImportCard() },
+                    containerColor = colors.surfaceCard,
+                    titleContentColor = colors.textPrimary,
+                    textContentColor = colors.textPrimary,
+                    title = {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Importar tarjeta (.cardeck)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${pending.payload.displayTitle} · ${pending.resolvedUid}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Elige en qué carpeta guardar la tarjeta recibida:",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textMuted
+                            )
+                            importOptions.forEach { group ->
+                                val groupAccent = GroupIconCatalog.parseColor(group.accentColorHex, colors.accent)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(colors.surfaceElevated)
+                                        .clickable {
+                                            showSettingsScreen = false
+                                            viewModel.importSharedCard(pending.uri, group.id, focusAfterImport = true)
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = GroupIconCatalog.iconFor(group.iconKey),
+                                        contentDescription = null,
+                                        tint = if (group.isUncategorized) colors.textMuted else groupAccent,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = group.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.textPrimary,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {},
+                    dismissButton = {
+                        TextButton(onClick = { viewModel.dismissImportCard() }) {
+                            Text("Cancelar", color = colors.textMuted)
+                        }
                     }
-                }
-            )
+                )
+            }
         }
 
         CardTransferDialog(

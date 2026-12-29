@@ -32,6 +32,7 @@ import kotlin.math.roundToInt
 data class SharedCardPayload(
     val formatVersion: Int = 1,
     val type: String = "cardeck_card",
+    val cardUid: String = "",
     val exportedAt: Long = System.currentTimeMillis(),
     val frontImageEntry: String? = null,
     val backImageEntry: String? = null,
@@ -48,7 +49,21 @@ data class SharedCardPayload(
     val notes: String = "",
     val rawFrontText: String = "",
     val rawBackText: String = ""
-)
+) {
+    val displayTitle: String
+        get() = when {
+            fullName.isNotBlank() -> fullName.trim()
+            company.isNotBlank() -> company.trim()
+            emails.isNotEmpty() -> emails.first().trim()
+            phones.isNotEmpty() -> phones.first().trim()
+            else -> "Tarjeta sin nombre"
+        }
+
+    val displaySubtitle: String
+        get() = listOf(jobTitle.trim(), company.trim())
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
+}
 
 /**
  * Exporta una tarjeta individual como:
@@ -97,7 +112,9 @@ class CardShareManager(
                 } else null
             }
 
+            val resolvedCardUid = card.cardUid.ifBlank { CardUidGenerator.generate(card.phones) }
             val payload = SharedCardPayload(
+                cardUid = resolvedCardUid,
                 frontImageEntry = frontEntry,
                 backImageEntry = backEntry,
                 accentColorHex = card.accentColorHex,
@@ -194,6 +211,29 @@ class CardShareManager(
         return Intent.createChooser(sendIntent, "Compartir como texto")
     }
 
+    suspend fun inspectSharedCard(sourceUri: Uri): SharedCardPayload =
+        withContext(Dispatchers.IO) {
+            var cardJson: String? = null
+            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                ZipInputStream(input).use { zis ->
+                    var entry = zis.nextEntry
+                    while (entry != null) {
+                        val safeName = entry.name
+                        if (!entry.isDirectory && safeName == CARD_JSON_ENTRY) {
+                            cardJson = zis.readBytes().toString(Charsets.UTF_8)
+                            zis.closeEntry()
+                            break
+                        }
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                    }
+                }
+            } ?: error("No se pudo abrir el archivo de tarjeta")
+
+            val rawJson = cardJson ?: error("El archivo no es una tarjeta válida de Cardeck (falta card.json)")
+            json.decodeFromString<SharedCardPayload>(rawJson)
+        }
+
     suspend fun importSharedCardFromUri(
         sourceUri: Uri,
         targetGroupId: Long
@@ -234,9 +274,14 @@ class CardShareManager(
 
             val frontPath = payload.frontImageEntry?.let { extractedImages[it]?.absolutePath }
             val backPath = payload.backImageEntry?.let { extractedImages[it]?.absolutePath }
+            val resolvedCardUid = CardUidGenerator.generate(
+                phones = payload.phones,
+                existingUid = payload.cardUid
+            )
 
             val now = System.currentTimeMillis()
             val newCard = BusinessCardEntity(
+                cardUid = resolvedCardUid,
                 groupId = targetGroupId,
                 groupIdsJson = BusinessCardEntity.encodeLongList(listOf(targetGroupId)),
                 frontImagePath = frontPath,
@@ -263,6 +308,87 @@ class CardShareManager(
             newCard.copy(id = insertedId)
         } catch (e: Exception) {
             // Limpiar imágenes extraídas si falla la lectura o inserción
+            extractedImages.values.forEach { file -> runCatching { file.delete() } }
+            throw e
+        }
+    }
+
+    suspend fun updateExistingCardFromUri(
+        sourceUri: Uri,
+        existingCard: BusinessCardEntity
+    ): BusinessCardEntity = withContext(Dispatchers.IO) {
+        var cardJson: String? = null
+        val extractedImages = mutableMapOf<String, File>()
+
+        try {
+            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                ZipInputStream(input).use { zis ->
+                    var entry = zis.nextEntry
+                    while (entry != null) {
+                        val safeName = entry.name
+                        if (!entry.isDirectory && !safeName.contains("..")) {
+                            when {
+                                safeName == CARD_JSON_ENTRY -> {
+                                    cardJson = zis.readBytes().toString(Charsets.UTF_8)
+                                }
+                                safeName.startsWith("images/") -> {
+                                    val destFile = File(cardsDir, "card_${UUID.randomUUID()}.jpg")
+                                    FileOutputStream(destFile).use { fos -> zis.copyTo(fos) }
+                                    extractedImages[safeName] = destFile
+                                }
+                            }
+                        }
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                    }
+                }
+            } ?: error("No se pudo abrir el archivo de tarjeta")
+
+            val rawJson = cardJson ?: error("El archivo no es una tarjeta válida de Cardeck (falta card.json)")
+            val payload = json.decodeFromString<SharedCardPayload>(rawJson)
+
+            val newFrontPath = payload.frontImageEntry?.let { extractedImages[it]?.absolutePath }
+            val newBackPath = payload.backImageEntry?.let { extractedImages[it]?.absolutePath }
+            val oldFrontPath = existingCard.frontImagePath
+            val oldBackPath = existingCard.backImagePath
+
+            val resolvedPhones = payload.phones.ifEmpty { existingCard.phones }
+            val resolvedUid = CardUidGenerator.generate(
+                phones = resolvedPhones,
+                existingUid = payload.cardUid.ifBlank { existingCard.cardUid }
+            )
+
+            val updatedCard = existingCard.copy(
+                cardUid = resolvedUid,
+                frontImagePath = newFrontPath ?: oldFrontPath,
+                backImagePath = newBackPath ?: oldBackPath,
+                accentColorHex = payload.accentColorHex.ifBlank { existingCard.accentColorHex },
+                fullName = payload.fullName.trim().ifBlank { existingCard.fullName },
+                jobTitle = payload.jobTitle.trim().ifBlank { existingCard.jobTitle },
+                company = payload.company.trim().ifBlank { existingCard.company },
+                phonesJson = BusinessCardEntity.encodeStringList(resolvedPhones),
+                emailsJson = BusinessCardEntity.encodeStringList(payload.emails.ifEmpty { existingCard.emails }),
+                websitesJson = BusinessCardEntity.encodeStringList(payload.websites.ifEmpty { existingCard.websites }),
+                socialsJson = BusinessCardEntity.encodeStringList(payload.socials.ifEmpty { existingCard.socials }),
+                qrCodesJson = BusinessCardEntity.encodeStringList(payload.qrCodes.ifEmpty { existingCard.qrCodes }),
+                address = payload.address.trim().ifBlank { existingCard.address },
+                notes = payload.notes.trim().ifBlank { existingCard.notes },
+                rawFrontText = payload.rawFrontText.ifBlank { existingCard.rawFrontText },
+                rawBackText = payload.rawBackText.ifBlank { existingCard.rawBackText },
+                updatedAt = System.currentTimeMillis()
+            )
+
+            dao.updateCard(updatedCard)
+
+            if (newFrontPath != null && !oldFrontPath.isNullOrBlank() && oldFrontPath != newFrontPath) {
+                runCatching { File(oldFrontPath).delete() }
+            }
+            if (newBackPath != null && !oldBackPath.isNullOrBlank() && oldBackPath != newBackPath) {
+                runCatching { File(oldBackPath).delete() }
+            }
+
+            updatedCard
+        } catch (e: Exception) {
             extractedImages.values.forEach { file -> runCatching { file.delete() } }
             throw e
         }
