@@ -1,5 +1,6 @@
 package com.hectorzaga.tarjeterodigital.ui.components
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -17,14 +18,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddAPhoto
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +46,21 @@ import java.io.File
 
 const val BUSINESS_CARD_ASPECT_RATIO = 1.62f
 
+private fun readImageAspectRatio(path: String?): Float {
+    if (path.isNullOrBlank()) return BUSINESS_CARD_ASPECT_RATIO
+    val file = File(path)
+    if (!file.exists()) return BUSINESS_CARD_ASPECT_RATIO
+    return runCatching {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, opts)
+        if (opts.outWidth > 0 && opts.outHeight > 0) {
+            (opts.outWidth.toFloat() / opts.outHeight.toFloat()).coerceIn(0.65f, 2.35f)
+        } else {
+            BUSINESS_CARD_ASPECT_RATIO
+        }
+    }.getOrDefault(BUSINESS_CARD_ASPECT_RATIO)
+}
+
 @Composable
 fun BusinessCardFace(
     card: BusinessCardEntity,
@@ -49,16 +68,27 @@ fun BusinessCardFace(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 20.dp,
     showOverlayHeader: Boolean = false,
-    onAddMissingBack: (() -> Unit)? = null
+    adaptiveAspectRatio: Boolean = false,
+    onAddMissingBack: (() -> Unit)? = null,
+    onRetakePhoto: (() -> Unit)? = null
 ) {
     val imagePath = if (isBackSide) card.backImagePath else card.frontImagePath
+    val hasImage = !imagePath.isNullOrBlank() && File(imagePath).exists()
     val accent = GroupIconCatalog.parseColor(card.accentColorHex, Color(0xFF0F766E))
     val shape = RoundedCornerShape(cornerRadius)
+
+    val aspectRatio = remember(imagePath, adaptiveAspectRatio, hasImage) {
+        if (adaptiveAspectRatio && hasImage) {
+            readImageAspectRatio(imagePath)
+        } else {
+            BUSINESS_CARD_ASPECT_RATIO
+        }
+    }
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .aspectRatio(BUSINESS_CARD_ASPECT_RATIO),
+            .aspectRatio(aspectRatio),
         shape = shape,
         color = accent,
         border = BorderStroke(
@@ -73,11 +103,11 @@ fun BusinessCardFace(
         )
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            if (!imagePath.isNullOrBlank() && File(imagePath).exists()) {
+            if (hasImage) {
                 AsyncImage(
-                    model = File(imagePath),
+                    model = File(imagePath!!),
                     contentDescription = if (isBackSide) "Reverso de ${card.displayTitle}" else "Anverso de ${card.displayTitle}",
-                    contentScale = ContentScale.Crop,
+                    contentScale = if (adaptiveAspectRatio) ContentScale.Fit else ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(shape)
@@ -148,6 +178,30 @@ fun BusinessCardFace(
                         }
                     }
                 }
+
+                // Botón en la misma tarjeta para volver a tomar foto / reemplazar imagen
+                if (onRetakePhoto != null) {
+                    Surface(
+                        onClick = onRetakePhoto,
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.62f),
+                        contentColor = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(12.dp)
+                    ) {
+                        IconButton(
+                            onClick = onRetakePhoto,
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CameraAlt,
+                                contentDescription = if (isBackSide) "Cambiar foto de reverso" else "Cambiar foto de anverso",
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                }
             } else if (isBackSide) {
                 // Reverso sin imagen aún
                 Box(
@@ -204,7 +258,7 @@ fun BusinessCardFace(
                     }
                 }
             } else {
-                // Fallback elegante si el frente no tiene imagen
+                // Fallback elegante si el anverso no tiene imagen
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

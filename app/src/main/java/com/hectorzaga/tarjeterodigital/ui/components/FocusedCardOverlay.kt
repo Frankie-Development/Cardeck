@@ -42,10 +42,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.Notes
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DocumentScanner
@@ -58,21 +62,32 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAddAlt1
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -89,6 +104,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hectorzaga.tarjeterodigital.data.BusinessCardEntity
+import com.hectorzaga.tarjeterodigital.data.CardGroupEntity
 import com.hectorzaga.tarjeterodigital.ui.theme.TarjeteroColors
 import kotlin.math.abs
 
@@ -98,30 +114,34 @@ private enum class ContactActionType {
     EMAIL
 }
 
-/**
- * Vista de tarjeta en foco:
- * - Las demás tarjetas desaparecen.
- * - Permite girar la tarjeta en 3D (180°) tocándola, arrastrándola horizontalmente o con el botón.
- * - Incluye un panel inferior deslizable que agrupa todo el contacto solo en texto.
- */
 @Composable
 fun FocusedCardOverlay(
     card: BusinessCardEntity,
+    groups: List<CardGroupEntity>,
     isFlipped: Boolean,
     onClose: () -> Unit,
     onToggleFlip: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onEditCard: () -> Unit,
+    onSaveCard: (BusinessCardEntity) -> Unit,
     onDeleteCard: () -> Unit,
     onReRunOcr: () -> Unit,
-    onAddOrReplaceBack: () -> Unit,
+    onRetakeFrontPhoto: () -> Unit,
+    onPickFrontGallery: () -> Unit,
+    onRetakeBackPhoto: () -> Unit,
+    onPickBackGallery: () -> Unit,
     onCopyFeedback: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val colors = TarjeteroColors.current
+
+    var isEditingInline by remember(card.id) { mutableStateOf(false) }
     var isPanelExpanded by remember { mutableStateOf(false) }
+    var showPhotoSourceModal by remember(card.id) { mutableStateOf<Boolean?>(null) } // true = anverso, false = reverso
     var dragAccumX by remember { mutableFloatStateOf(0f) }
+
+    val effectivePanelExpanded = isEditingInline || isPanelExpanded
 
     val rotationYAnim by animateFloatAsState(
         targetValue = if (isFlipped) 180f else 0f,
@@ -133,7 +153,11 @@ fun FocusedCardOverlay(
     )
 
     val panelHeight by animateDpAsState(
-        targetValue = if (isPanelExpanded) 490.dp else 255.dp,
+        targetValue = when {
+            isEditingInline -> 530.dp
+            effectivePanelExpanded -> 490.dp
+            else -> 255.dp
+        },
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "bottomPanelHeight"
     )
@@ -141,7 +165,7 @@ fun FocusedCardOverlay(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(colors.canvas)
             .statusBarsPadding()
     ) {
         // Barra superior minimalista del modo foco
@@ -153,22 +177,26 @@ fun FocusedCardOverlay(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) {
+                IconButton(onClick = {
+                    if (isEditingInline) isEditingInline = false else onClose()
+                }) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Volver a la cascada"
+                        contentDescription = if (isEditingInline) "Cancelar edición" else "Volver a la cascada",
+                        tint = colors.textPrimary
                     )
                 }
                 Column {
                     Text(
                         text = if (isFlipped) "Reverso" else "Anverso",
                         style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
                         text = "Toca o desliza la tarjeta para girar",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = colors.textMuted
                     )
                 }
             }
@@ -178,26 +206,27 @@ fun FocusedCardOverlay(
                     Icon(
                         imageVector = if (card.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
                         contentDescription = "Favorita",
-                        tint = if (card.isFavorite) Color(0xFFFACC15) else MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = if (card.isFavorite) Color(0xFFFACC15) else colors.textMuted
                     )
                 }
-                IconButton(onClick = onEditCard) {
+                IconButton(onClick = { isEditingInline = !isEditingInline }) {
                     Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = "Editar contacto"
+                        imageVector = if (isEditingInline) Icons.Rounded.Close else Icons.Rounded.Edit,
+                        contentDescription = if (isEditingInline) "Cerrar edición" else "Editar contacto",
+                        tint = if (isEditingInline) colors.accentContent else colors.textPrimary
                     )
                 }
                 IconButton(onClick = onDeleteCard) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
                         contentDescription = "Eliminar tarjeta",
-                        tint = MaterialTheme.colorScheme.error
+                        tint = colors.redError
                     )
                 }
             }
         }
 
-        // Zona central de la tarjeta con giro 3D
+        // Zona central de la tarjeta con giro 3D + botón directo para volver a tomar/reemplazar foto
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -210,8 +239,6 @@ fun FocusedCardOverlay(
                 verticalArrangement = Arrangement.Center
             ) {
                 val showBack = rotationYAnim > 90f
-                // Desvanecer la sombra hardware en cuanto inicia el giro (20°..160°) para evitar
-                // el artefacto de sombra triangular de Android RenderNode/Skia durante el giro 3D.
                 val flatShadowFactor = ((abs(rotationYAnim - 90f) - 70f) / 20f).coerceIn(0f, 1f)
                 Box(
                     modifier = Modifier
@@ -257,7 +284,27 @@ fun FocusedCardOverlay(
                                 isBackSide = true,
                                 cornerRadius = 22.dp,
                                 showOverlayHeader = false,
-                                onAddMissingBack = onAddOrReplaceBack
+                                onAddMissingBack = { showPhotoSourceModal = false }
+                            )
+                        }
+                    }
+
+                    // Ícono en la misma tarjeta para volver a tomar foto o reemplazar por imágenes
+                    Surface(
+                        onClick = { showPhotoSourceModal = !isFlipped },
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.62f),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp)
+                            .size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.CameraAlt,
+                                contentDescription = if (isFlipped) "Cambiar foto del reverso" else "Cambiar foto del anverso",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -265,11 +312,10 @@ fun FocusedCardOverlay(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Botón explícito para girar la tarjeta
                 Surface(
                     onClick = onToggleFlip,
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    color = colors.surfaceElevated,
                     tonalElevation = 2.dp
                 ) {
                     Row(
@@ -280,12 +326,13 @@ fun FocusedCardOverlay(
                         Icon(
                             imageVector = Icons.Rounded.FlipCameraAndroid,
                             contentDescription = "Girar tarjeta",
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = colors.accentContent,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = if (isFlipped) "Ver anverso" else "Girar al reverso",
                             style = MaterialTheme.typography.labelLarge,
+                            color = colors.textPrimary,
                             fontWeight = FontWeight.Medium
                         )
                     }
@@ -293,25 +340,362 @@ fun FocusedCardOverlay(
             }
         }
 
-        // Panel inferior deslizable que agrupa todo el contacto solo en texto
-        ContactBottomPanel(
-            card = card,
-            isExpanded = isPanelExpanded,
-            onToggleExpand = { isPanelExpanded = !isPanelExpanded },
-            onSetExpanded = { isPanelExpanded = it },
-            onReRunOcr = onReRunOcr,
-            onCopyText = { label, value ->
-                copyToClipboard(context, label, value)
-                onCopyFeedback("$label copiado")
+        // Panel inferior deslizable: vista en texto o edición directa en línea
+        if (isEditingInline) {
+            InlineEditBottomPanel(
+                card = card,
+                groups = groups,
+                onSave = { updated ->
+                    onSaveCard(updated)
+                    isEditingInline = false
+                },
+                onCancel = { isEditingInline = false },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 260.dp)
+                    .height(panelHeight)
+            )
+        } else {
+            ContactBottomPanel(
+                card = card,
+                isExpanded = effectivePanelExpanded,
+                onToggleExpand = { isPanelExpanded = !isPanelExpanded },
+                onSetExpanded = { isPanelExpanded = it },
+                onReRunOcr = onReRunOcr,
+                onCopyText = { label, value ->
+                    copyToClipboard(context, label, value)
+                    onCopyFeedback("$label copiado")
+                },
+                onSaveToAndroidContacts = {
+                    launchSaveContactIntent(context, card)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 210.dp)
+                    .height(panelHeight)
+            )
+        }
+    }
+
+    // Modal para volver a tomar foto (escáner/cámara) o reemplazar desde imágenes/galería
+    showPhotoSourceModal?.let { isFront ->
+        val sideLabel = if (isFront) "anverso" else "reverso"
+        AlertDialog(
+            onDismissRequest = { showPhotoSourceModal = null },
+            containerColor = colors.surfaceCard,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textPrimary,
+            title = {
+                Text(
+                    text = "Cambiar foto del $sideLabel",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
             },
-            onSaveToAndroidContacts = {
-                launchSaveContactIntent(context, card)
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Elige si quieres volver a tomar la foto o reemplazarla con una imagen de tu galería.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textMuted
+                    )
+                    Button(
+                        onClick = {
+                            showPhotoSourceModal = null
+                            if (isFront) onRetakeFrontPhoto() else onRetakeBackPhoto()
+                        },
+                        colors = TarjeteroColors.filledButtonColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Volver a tomar foto")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showPhotoSourceModal = null
+                            if (isFront) onPickFrontGallery() else onPickBackGallery()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Reemplazar desde imágenes")
+                    }
+                }
             },
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 210.dp)
-                .height(panelHeight)
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showPhotoSourceModal = null }) {
+                    Text("Cancelar", color = colors.textMuted)
+                }
+            }
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun InlineEditBottomPanel(
+    card: BusinessCardEntity,
+    groups: List<CardGroupEntity>,
+    onSave: (BusinessCardEntity) -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = TarjeteroColors.current
+
+    var fullName by remember(card.id) { mutableStateOf(card.fullName) }
+    var jobTitle by remember(card.id) { mutableStateOf(card.jobTitle) }
+    var company by remember(card.id) { mutableStateOf(card.company) }
+    val phones = remember(card.id) {
+        mutableStateListOf<String>().apply {
+            if (card.phones.isEmpty()) add("") else addAll(card.phones)
+        }
+    }
+    val emails = remember(card.id) {
+        mutableStateListOf<String>().apply {
+            if (card.emails.isEmpty()) add("") else addAll(card.emails)
+        }
+    }
+    val websites = remember(card.id) {
+        mutableStateListOf<String>().apply {
+            if (card.websites.isEmpty()) add("") else addAll(card.websites)
+        }
+    }
+    val socials = remember(card.id) {
+        mutableStateListOf<String>().apply {
+            if (card.socials.isEmpty()) add("") else addAll(card.socials)
+        }
+    }
+    var address by remember(card.id) { mutableStateOf(card.address) }
+    var notes by remember(card.id) { mutableStateOf(card.notes) }
+    var selectedGroupId by remember(card.id) { mutableLongStateOf(card.groupId) }
+    var groupMenuExpanded by remember { mutableStateOf(false) }
+
+    val selectedGroupName = groups.firstOrNull { it.id == selectedGroupId }?.name ?: "Carpeta"
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        color = colors.surfaceCard,
+        tonalElevation = 6.dp,
+        shadowElevation = 14.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Editar contacto",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = onCancel) {
+                        Text("Cancelar", color = colors.textMuted)
+                    }
+                    Button(
+                        onClick = {
+                            onSave(
+                                card.copy(
+                                    groupId = selectedGroupId,
+                                    fullName = fullName.trim(),
+                                    jobTitle = jobTitle.trim(),
+                                    company = company.trim(),
+                                    phonesJson = BusinessCardEntity.encodeStringList(phones),
+                                    emailsJson = BusinessCardEntity.encodeStringList(emails),
+                                    websitesJson = BusinessCardEntity.encodeStringList(websites),
+                                    socialsJson = BusinessCardEntity.encodeStringList(socials),
+                                    address = address.trim(),
+                                    notes = notes.trim()
+                                )
+                            )
+                        },
+                        colors = TarjeteroColors.filledButtonColors(),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Guardar")
+                    }
+                }
+            }
+
+            HorizontalDivider(color = colors.outlineGhost)
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ExposedDropdownMenuBox(
+                    expanded = groupMenuExpanded,
+                    onExpandedChange = { groupMenuExpanded = !groupMenuExpanded }
+                ) {
+                    OutlinedTextField(
+                        value = selectedGroupName,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Carpeta") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = groupMenuExpanded) },
+                        colors = TarjeteroColors.outlinedTextFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                    )
+                    ExposedDropdownMenu(
+                        expanded = groupMenuExpanded,
+                        onDismissRequest = { groupMenuExpanded = false }
+                    ) {
+                        groups.forEach { group ->
+                            DropdownMenuItem(
+                                text = { Text(group.name) },
+                                onClick = {
+                                    selectedGroupId = group.id
+                                    groupMenuExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = fullName,
+                    onValueChange = { fullName = it },
+                    label = { Text("Nombre completo") },
+                    singleLine = true,
+                    colors = TarjeteroColors.outlinedTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = jobTitle,
+                    onValueChange = { jobTitle = it },
+                    label = { Text("Cargo") },
+                    singleLine = true,
+                    colors = TarjeteroColors.outlinedTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = company,
+                    onValueChange = { company = it },
+                    label = { Text("Empresa") },
+                    singleLine = true,
+                    colors = TarjeteroColors.outlinedTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                RepeatableFieldSection(
+                    title = "Teléfonos",
+                    addLabel = "Agregar teléfono",
+                    values = phones,
+                    placeholder = "Ej. +51 999 888 777"
+                )
+                RepeatableFieldSection(
+                    title = "Correos",
+                    addLabel = "Agregar correo",
+                    values = emails,
+                    placeholder = "Ej. contacto@empresa.com"
+                )
+                RepeatableFieldSection(
+                    title = "Sitios web",
+                    addLabel = "Agregar web",
+                    values = websites,
+                    placeholder = "Ej. www.empresa.com"
+                )
+                RepeatableFieldSection(
+                    title = "Redes sociales",
+                    addLabel = "Agregar red social",
+                    values = socials,
+                    placeholder = "Ej. @usuario o linkedin.com/in/..."
+                )
+
+                OutlinedTextField(
+                    value = address,
+                    onValueChange = { address = it },
+                    label = { Text("Dirección") },
+                    maxLines = 2,
+                    colors = TarjeteroColors.outlinedTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Notas") },
+                    maxLines = 3,
+                    colors = TarjeteroColors.outlinedTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun RepeatableFieldSection(
+    title: String,
+    addLabel: String,
+    values: MutableList<String>,
+    placeholder: String
+) {
+    val colors = TarjeteroColors.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.textPrimary,
+                fontWeight = FontWeight.Medium
+            )
+            TextButton(
+                onClick = { values.add("") },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(addLabel, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        values.forEachIndexed { index, item ->
+            OutlinedTextField(
+                value = item,
+                onValueChange = { values[index] = it },
+                placeholder = { Text(placeholder, color = colors.textMuted) },
+                singleLine = true,
+                trailingIcon = if (values.size > 1) {
+                    {
+                        IconButton(onClick = { values.removeAt(index) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Quitar campo",
+                                tint = colors.textMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                } else null,
+                colors = TarjeteroColors.outlinedTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
 }
 
@@ -327,13 +711,14 @@ private fun ContactBottomPanel(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val colors = TarjeteroColors.current
     var showRawOcr by remember { mutableStateOf(false) }
     var pendingPickerAction by remember { mutableStateOf<ContactActionType?>(null) }
 
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = colors.surfaceCard,
         tonalElevation = 6.dp,
         shadowElevation = 14.dp
     ) {
@@ -342,7 +727,6 @@ private fun ContactBottomPanel(
                 .fillMaxSize()
                 .navigationBarsPadding()
         ) {
-            // Tirador y cabecera arrastrable
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -361,7 +745,7 @@ private fun ContactBottomPanel(
                         .width(42.dp)
                         .height(4.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f))
+                        .background(colors.textMuted.copy(alpha = 0.35f))
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(
@@ -373,6 +757,7 @@ private fun ContactBottomPanel(
                         Text(
                             text = card.displayTitle,
                             style = MaterialTheme.typography.titleMedium,
+                            color = colors.textPrimary,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -381,7 +766,7 @@ private fun ContactBottomPanel(
                             Text(
                                 text = card.displaySubtitle,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = colors.textMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -411,13 +796,12 @@ private fun ContactBottomPanel(
                         Icon(
                             imageVector = if (isExpanded) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
                             contentDescription = if (isExpanded) "Contraer panel" else "Expandir panel",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = colors.textMuted
                         )
                     }
                 }
             }
 
-            // Chips de acciones rápidas
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -427,35 +811,21 @@ private fun ContactBottomPanel(
                     item {
                         AssistChip(
                             onClick = {
-                                if (card.phones.size == 1) {
-                                    launchDial(context, card.phones.first())
-                                } else {
-                                    pendingPickerAction = ContactActionType.CALL
-                                }
+                                if (card.phones.size == 1) launchDial(context, card.phones.first())
+                                else pendingPickerAction = ContactActionType.CALL
                             },
                             label = { Text("Llamar") },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(16.dp))
-                            }
+                            leadingIcon = { Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(16.dp)) }
                         )
                     }
                     item {
                         AssistChip(
                             onClick = {
-                                if (card.phones.size == 1) {
-                                    launchWhatsApp(context, card.phones.first())
-                                } else {
-                                    pendingPickerAction = ContactActionType.WHATSAPP
-                                }
+                                if (card.phones.size == 1) launchWhatsApp(context, card.phones.first())
+                                else pendingPickerAction = ContactActionType.WHATSAPP
                             },
                             label = { Text("WhatsApp") },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.Chat,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null, modifier = Modifier.size(16.dp)) }
                         )
                     }
                 }
@@ -463,16 +833,11 @@ private fun ContactBottomPanel(
                     item {
                         AssistChip(
                             onClick = {
-                                if (card.emails.size == 1) {
-                                    launchEmail(context, card.emails.first())
-                                } else {
-                                    pendingPickerAction = ContactActionType.EMAIL
-                                }
+                                if (card.emails.size == 1) launchEmail(context, card.emails.first())
+                                else pendingPickerAction = ContactActionType.EMAIL
                             },
                             label = { Text("Correo") },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Email, contentDescription = null, modifier = Modifier.size(16.dp))
-                            }
+                            leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null, modifier = Modifier.size(16.dp)) }
                         )
                     }
                 }
@@ -482,14 +847,10 @@ private fun ContactBottomPanel(
                             onClick = {
                                 val raw = card.websites.first()
                                 val url = if (raw.startsWith("http", ignoreCase = true)) raw else "https://$raw"
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                }
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                             },
                             label = { Text("Web") },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(16.dp))
-                            }
+                            leadingIcon = { Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(16.dp)) }
                         )
                     }
                 }
@@ -497,25 +858,20 @@ private fun ContactBottomPanel(
                     AssistChip(
                         onClick = onSaveToAndroidContacts,
                         label = { Text("Guardar en Contactos") },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.PersonAddAlt1, contentDescription = null, modifier = Modifier.size(16.dp))
-                        }
+                        leadingIcon = { Icon(Icons.Rounded.PersonAddAlt1, contentDescription = null, modifier = Modifier.size(16.dp)) }
                     )
                 }
                 item {
                     AssistChip(
                         onClick = onReRunOcr,
                         label = { Text("Re-escanear OCR") },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(16.dp))
-                        }
+                        leadingIcon = { Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(16.dp)) }
                     )
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(color = colors.outlineGhost)
 
-            // Cuerpo agrupado solo en texto (seleccionable y copiable por campo)
             SelectionContainer {
                 Column(
                     modifier = Modifier
@@ -525,137 +881,73 @@ private fun ContactBottomPanel(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (card.fullName.isNotBlank()) {
-                        ContactTextRow(
-                            icon = Icons.Rounded.Person,
-                            label = "Nombre",
-                            value = card.fullName,
-                            onCopy = { onCopyText("Nombre", card.fullName) }
-                        )
+                        ContactTextRow(Icons.Rounded.Person, "Nombre", card.fullName) { onCopyText("Nombre", card.fullName) }
                     }
                     if (card.jobTitle.isNotBlank()) {
-                        ContactTextRow(
-                            icon = Icons.Rounded.Badge,
-                            label = "Cargo",
-                            value = card.jobTitle,
-                            onCopy = { onCopyText("Cargo", card.jobTitle) }
-                        )
+                        ContactTextRow(Icons.Rounded.Badge, "Cargo", card.jobTitle) { onCopyText("Cargo", card.jobTitle) }
                     }
                     if (card.company.isNotBlank()) {
-                        ContactTextRow(
-                            icon = Icons.Rounded.Business,
-                            label = "Empresa",
-                            value = card.company,
-                            onCopy = { onCopyText("Empresa", card.company) }
-                        )
+                        ContactTextRow(Icons.Rounded.Business, "Empresa", card.company) { onCopyText("Empresa", card.company) }
                     }
                     card.phones.forEachIndexed { idx, phone ->
                         ContactTextRow(
-                            icon = Icons.Rounded.Call,
-                            label = if (card.phones.size > 1) "Teléfono ${idx + 1}" else "Teléfono",
-                            value = phone,
-                            onCopy = { onCopyText("Teléfono", phone) }
-                        )
+                            Icons.Rounded.Call,
+                            if (card.phones.size > 1) "Teléfono ${idx + 1}" else "Teléfono",
+                            phone
+                        ) { onCopyText("Teléfono", phone) }
                     }
                     card.emails.forEachIndexed { idx, email ->
                         ContactTextRow(
-                            icon = Icons.Rounded.Email,
-                            label = if (card.emails.size > 1) "Correo ${idx + 1}" else "Correo",
-                            value = email,
-                            onCopy = { onCopyText("Correo", email) }
-                        )
+                            Icons.Rounded.Email,
+                            if (card.emails.size > 1) "Correo ${idx + 1}" else "Correo",
+                            email
+                        ) { onCopyText("Correo", email) }
                     }
                     card.websites.forEach { web ->
-                        ContactTextRow(
-                            icon = Icons.Rounded.Language,
-                            label = "Sitio web",
-                            value = web,
-                            onCopy = { onCopyText("Sitio web", web) }
-                        )
+                        ContactTextRow(Icons.Rounded.Language, "Sitio web", web) { onCopyText("Sitio web", web) }
                     }
                     card.socials.forEach { social ->
-                        ContactTextRow(
-                            icon = Icons.Rounded.AlternateEmail,
-                            label = "Red social",
-                            value = social,
-                            onCopy = { onCopyText("Red social", social) }
-                        )
+                        ContactTextRow(Icons.Rounded.AlternateEmail, "Red social", social) { onCopyText("Red social", social) }
                     }
                     if (card.address.isNotBlank()) {
-                        ContactTextRow(
-                            icon = Icons.Rounded.LocationOn,
-                            label = "Dirección",
-                            value = card.address,
-                            onCopy = { onCopyText("Dirección", card.address) }
-                        )
+                        ContactTextRow(Icons.Rounded.LocationOn, "Dirección", card.address) { onCopyText("Dirección", card.address) }
                     }
                     if (card.notes.isNotBlank()) {
-                        ContactTextRow(
-                            icon = Icons.AutoMirrored.Rounded.Notes,
-                            label = "Notas",
-                            value = card.notes,
-                            onCopy = { onCopyText("Notas", card.notes) }
-                        )
+                        ContactTextRow(Icons.AutoMirrored.Rounded.Notes, "Notas", card.notes) { onCopyText("Notas", card.notes) }
                     }
 
-                    // Bloque de texto crudo detectado por ML Kit (Google Lens OCR)
                     if (card.rawFrontText.isNotBlank() || card.rawBackText.isNotBlank()) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(vertical = 4.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant
-                        )
-                        TextButton(
-                            onClick = { showRawOcr = !showRawOcr },
-                            contentPadding = PaddingValues(0.dp)
-                        ) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = colors.outlineGhost)
+                        TextButton(onClick = { showRawOcr = !showRawOcr }, contentPadding = PaddingValues(0.dp)) {
                             Text(
                                 text = if (showRawOcr) "Ocultar texto OCR detectado" else "Ver todo el texto OCR detectado",
-                                style = MaterialTheme.typography.labelLarge
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.accentContent
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Icon(
                                 imageVector = if (showRawOcr) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                                 contentDescription = null,
+                                tint = colors.accentContent,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                        AnimatedVisibility(
-                            visible = showRawOcr,
-                            enter = expandVertically(),
-                            exit = shrinkVertically()
-                        ) {
+                        AnimatedVisibility(visible = showRawOcr, enter = expandVertically(), exit = shrinkVertically()) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .background(colors.surfaceElevated)
                                     .padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 if (card.rawFrontText.isNotBlank()) {
-                                    Text(
-                                        text = "ANVERSO",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = card.rawFrontText,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                    Text("ANVERSO", style = MaterialTheme.typography.labelSmall, color = colors.accentContent, fontWeight = FontWeight.Bold)
+                                    Text(card.rawFrontText, style = MaterialTheme.typography.bodySmall, color = colors.textPrimary)
                                 }
                                 if (card.rawBackText.isNotBlank()) {
-                                    Text(
-                                        text = "REVERSO",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = card.rawBackText,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                    Text("REVERSO", style = MaterialTheme.typography.labelSmall, color = colors.accentContent, fontWeight = FontWeight.Bold)
+                                    Text(card.rawBackText, style = MaterialTheme.typography.bodySmall, color = colors.textPrimary)
                                 }
                             }
                         }
@@ -704,19 +996,9 @@ private fun ContactOptionPickerDialog(
         containerColor = colors.surfaceCard,
         titleContentColor = colors.textPrimary,
         textContentColor = colors.textPrimary,
-        title = {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.textPrimary,
-                fontWeight = FontWeight.Bold
-            )
-        },
+        title = { Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
         text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 options.forEach { item ->
                     Row(
                         modifier = Modifier
@@ -728,35 +1010,19 @@ private fun ContactOptionPickerDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = colors.accentContent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = item,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.Medium
-                        )
+                        Icon(icon, contentDescription = null, tint = colors.accentContent, modifier = Modifier.size(18.dp))
+                        Text(item, style = MaterialTheme.typography.bodyMedium, color = colors.textPrimary, fontWeight = FontWeight.Medium)
                     }
                 }
             }
         },
         confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancelar", color = colors.textMuted)
-            }
-        }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar", color = colors.textMuted) } }
     )
 }
 
 private fun launchDial(context: Context, phone: String) {
-    runCatching {
-        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
-    }
+    runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone"))) }
 }
 
 private fun launchWhatsApp(context: Context, rawPhone: String) {
@@ -768,15 +1034,11 @@ private fun launchWhatsApp(context: Context, rawPhone: String) {
     } else {
         digitsOnly
     }
-    runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$normalized")))
-    }
+    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$normalized"))) }
 }
 
 private fun launchEmail(context: Context, email: String) {
-    runCatching {
-        context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$email")))
-    }
+    runCatching { context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$email"))) }
 }
 
 @Composable
@@ -786,41 +1048,23 @@ private fun ContactTextRow(
     value: String,
     onCopy: () -> Unit
 ) {
+    val colors = TarjeteroColors.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .background(colors.surfaceElevated)
             .clickable { onCopy() }
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(20.dp)
-        )
+        Icon(icon, contentDescription = null, tint = colors.accentContent, modifier = Modifier.size(20.dp))
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.Medium
-            )
+            Text(label, style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
+            Text(value, style = MaterialTheme.typography.bodyMedium, color = colors.textPrimary, fontWeight = FontWeight.Medium)
         }
-        Icon(
-            imageVector = Icons.Rounded.ContentCopy,
-            contentDescription = "Copiar $label",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-            modifier = Modifier.size(16.dp)
-        )
+        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copiar $label", tint = colors.textMuted.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
     }
 }
 
