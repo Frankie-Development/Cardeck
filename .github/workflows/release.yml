@@ -7,13 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       bump:
-        description: "Tipo de incremento SemVer (si exact_version está vacío)"
+        description: "Tipo de incremento SemVer (auto detecta major/minor/patch por commits)"
         required: false
-        default: "minor"
+        default: "auto"
         type: choice
         options:
-          - minor
+          - auto
           - patch
+          - minor
           - major
       exact_version:
         description: "Versión exacta opcional (ej. 1.0.0) — reemplaza bump"
@@ -48,7 +49,7 @@ jobs:
         id: version
         shell: bash
         env:
-          INPUT_BUMP: ${{ github.event.inputs.bump || 'minor' }}
+          INPUT_BUMP: ${{ github.event.inputs.bump || 'auto' }}
           INPUT_EXACT_VERSION: ${{ github.event.inputs.exact_version || '' }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
@@ -58,11 +59,16 @@ jobs:
           PROP_VER=$(grep -E '^VERSION_NAME=' version.properties | cut -d'=' -f2 | tr -d '[:space:]' || echo "0.1.0")
           PROP_CODE=$(grep -E '^VERSION_CODE=' version.properties | cut -d'=' -f2 | tr -d '[:space:]' || echo "1")
 
-          # 2. Leer último tag SemVer vX.Y.Z existente en el repositorio
+          # 2. Leer último tag SemVer vX.Y.Z existente en el repositorio y su VERSION_CODE
           LAST_TAG=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1 || true)
           TAG_VER="${LAST_TAG#v}"
+          TAG_CODE=0
+          if [ -n "$LAST_TAG" ]; then
+            TAG_CODE=$(git show "${LAST_TAG}:version.properties" 2>/dev/null | grep -E '^VERSION_CODE=' | cut -d'=' -f2 | tr -d '[:space:]' || echo "0")
+            TAG_CODE=${TAG_CODE:-0}
+          fi
 
-          # 3. Resolver la nueva versión (Opción 2: incremento automático minor, o 1.0.0 manual)
+          # 3. Resolver la nueva versión (exact_version manual, version.properties manual o autodetección Conventional Commits)
           EXACT_CLEAN=$(echo "$INPUT_EXACT_VERSION" | tr -d '[:space:]' | sed 's/^v//')
           if [ -n "$EXACT_CLEAN" ]; then
             if [[ ! "$EXACT_CLEAN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -72,7 +78,7 @@ jobs:
             NEW_VER="$EXACT_CLEAN"
             REASON="manual exact_version"
           else
-            # Si ya existe un tag y el usuario subió version.properties manualmente (ej. 0.10.0 -> 1.0.0)
+            # Si ya existe un tag y el usuario subió version.properties manualmente (ej. 0.11.0 -> 1.0.0)
             # antes de hacer merge a main, respetamos esa versión sin volver a incrementarla.
             PROP_IS_NEWER=false
             if [ -n "$TAG_VER" ] && [ "$PROP_VER" != "$TAG_VER" ]; then
@@ -91,32 +97,68 @@ jobs:
                 BASE_VER=$(printf '%s\n%s\n' "$PROP_VER" "$TAG_VER" | sort -V | tail -n 1)
               fi
 
+              if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_BUMP" != "auto" ]; then
+                RESOLVED_BUMP="$INPUT_BUMP"
+                REASON="bump manual ${RESOLVED_BUMP} desde ${BASE_VER}"
+              else
+                if [ -n "$LAST_TAG" ]; then
+                  COMMIT_RANGE="${LAST_TAG}..HEAD"
+                else
+                  COMMIT_RANGE="HEAD"
+                fi
+
+                SUBJECTS=$(git log "${COMMIT_RANGE}" --fixed-strings --grep='chore(release):' --invert-grep --format='%s' || true)
+                BODIES=$(git log "${COMMIT_RANGE}" --fixed-strings --grep='chore(release):' --invert-grep --format='%b' || true)
+
+                echo "Commits analizados (${COMMIT_RANGE}):"
+                if [ -n "$SUBJECTS" ]; then
+                  printf '%s\n' "$SUBJECTS"
+                else
+                  echo "  (sin commits convencionales nuevos; usando patch por defecto)"
+                fi
+
+                if printf '%s\n' "$SUBJECTS" | grep -qiE '^[a-z0-9_-]+(\([^)]*\))?!:' || \
+                   printf '%s\n' "$BODIES" | grep -qiE '^BREAKING([ -]CHANGE)?:'; then
+                  RESOLVED_BUMP="major"
+                  REASON="auto major (breaking change detectado desde ${BASE_VER})"
+                elif printf '%s\n' "$SUBJECTS" | grep -qiE '^feat(\([^)]*\))?:'; then
+                  RESOLVED_BUMP="minor"
+                  REASON="auto minor (feat detectado desde ${BASE_VER})"
+                else
+                  RESOLVED_BUMP="patch"
+                  REASON="auto patch (fix/mantenimiento desde ${BASE_VER})"
+                fi
+              fi
+
               IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE_VER"
               MAJOR=${MAJOR:-0}
               MINOR=${MINOR:-0}
               PATCH=${PATCH:-0}
 
-              case "$INPUT_BUMP" in
+              case "$RESOLVED_BUMP" in
                 major)
                   MAJOR=$((MAJOR + 1))
                   MINOR=0
                   PATCH=0
                   ;;
-                patch)
-                  PATCH=$((PATCH + 1))
-                  ;;
-                *)
+                minor)
                   MINOR=$((MINOR + 1))
                   PATCH=0
+                  ;;
+                *)
+                  PATCH=$((PATCH + 1))
                   ;;
               esac
 
               NEW_VER="${MAJOR}.${MINOR}.${PATCH}"
-              REASON="bump ${INPUT_BUMP} desde ${BASE_VER}"
             fi
           fi
 
-          NEW_CODE=$((PROP_CODE + 1))
+          BASE_CODE=$PROP_CODE
+          if [ "$TAG_CODE" -gt "$BASE_CODE" ]; then
+            BASE_CODE=$TAG_CODE
+          fi
+          NEW_CODE=$((BASE_CODE + 1))
           NEW_TAG="v${NEW_VER}"
 
           if git rev-parse "refs/tags/${NEW_TAG}" >/dev/null 2>&1; then
