@@ -169,6 +169,45 @@ jobs:
           echo "Prop: ${PROP_VER} (code=${PROP_CODE}) | Último tag: ${TAG_VER:-ninguno}"
           echo "Nueva versión: ${NEW_VER} (code=${NEW_CODE}, tag=${NEW_TAG}, motivo=${REASON})"
 
+          # Generar notas de actualización limpias pensadas para el modal dentro de la app
+          if [ -n "$LAST_TAG" ]; then
+            NOTES_RANGE="${LAST_TAG}..HEAD"
+          else
+            NOTES_RANGE="HEAD"
+          fi
+          RAW_NOTES=$(git log "${NOTES_RANGE}" --no-merges --fixed-strings --grep='chore(release):' --invert-grep --format='%s' || true)
+          FEAT_LINES=""
+          FIX_LINES=""
+          while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            case "$line" in
+              feat:*|feat\(*|feat!:*|feat\(*)
+                CLEAN=$(printf '%s' "$line" | sed -E 's/^feat(\([^)]*\))?!?:[[:space:]]*//')
+                CLEAN="$(printf '%s' "$CLEAN" | awk '{print toupper(substr($0,1,1)) substr($0,2)}')"
+                [ -n "$CLEAN" ] && FEAT_LINES="${FEAT_LINES}- ${CLEAN}"$'\n'
+                ;;
+              fix:*|fix\(*|fix!:*|ui:*|ui\(*|perf:*|perf\(*|refactor:*|refactor\(*)
+                CLEAN=$(printf '%s' "$line" | sed -E 's/^(fix|ui|perf|refactor)(\([^)]*\))?!?:[[:space:]]*//')
+                CLEAN="$(printf '%s' "$CLEAN" | awk '{print toupper(substr($0,1,1)) substr($0,2)}')"
+                [ -n "$CLEAN" ] && FIX_LINES="${FIX_LINES}- ${CLEAN}"$'\n'
+                ;;
+            esac
+          done <<< "$RAW_NOTES"
+
+          {
+            if [ -n "$FEAT_LINES" ]; then
+              echo "Novedades"
+              printf '%s\n' "$FEAT_LINES"
+            fi
+            if [ -n "$FIX_LINES" ]; then
+              echo "Mejoras y correcciones"
+              printf '%s\n' "$FIX_LINES"
+            fi
+            if [ -z "$FEAT_LINES" ] && [ -z "$FIX_LINES" ]; then
+              echo "Mejoras generales y correcciones de estabilidad en Cardeck."
+            fi
+          } > /tmp/release_notes.md
+
           cat > version.properties <<EOF
           VERSION_NAME=${NEW_VER}
           VERSION_CODE=${NEW_CODE}
@@ -246,7 +285,8 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: "${{ env.APP_NAME }} ${{ steps.version.outputs.tag }}"
-          generate_release_notes: true
+          generate_release_notes: false
+          body_path: /tmp/release_notes.md
           files: |
             app/build/outputs/apk/release/${{ env.APK_PREFIX }}-${{ steps.version.outputs.version }}*.apk
             app/build/outputs/apk/release/SHA256SUMS.txt
