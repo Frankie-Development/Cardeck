@@ -58,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +69,7 @@ import com.frankie.dev.cardeck.ui.model.AppThemeMode
 import com.frankie.dev.cardeck.ui.model.AppearanceSettings
 import com.frankie.dev.cardeck.ui.theme.AccentContrastUtils
 import com.frankie.dev.cardeck.ui.theme.CardeckColors
+import com.frankie.dev.cardeck.ui.theme.DisplayCapabilitiesHelper
 import com.frankie.dev.cardeck.update.AppUpdateStatus
 import com.frankie.dev.cardeck.update.AppUpdateUiState
 
@@ -101,6 +103,8 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = CardeckColors.current
+    val context = LocalContext.current
+    val isOledSupported = remember(context) { DisplayCapabilitiesHelper.isOledDisplayLikely(context) }
     var showColorPicker by remember { mutableStateOf(false) }
 
     Column(
@@ -254,7 +258,7 @@ fun SettingsScreen(
             val isDarkActive = appearance.themeMode == AppThemeMode.DARK ||
                 (appearance.themeMode == AppThemeMode.SYSTEM && isSystemInDarkTheme())
             AnimatedVisibility(
-                visible = isDarkActive,
+                visible = isDarkActive && isOledSupported,
                 enter = expandVertically(tween(180)) + fadeIn(tween(150)),
                 exit = shrinkVertically(tween(160)) + fadeOut(tween(120))
             ) {

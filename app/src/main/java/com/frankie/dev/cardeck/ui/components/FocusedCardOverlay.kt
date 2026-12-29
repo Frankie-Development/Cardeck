@@ -45,6 +45,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -121,6 +122,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -829,7 +832,8 @@ private fun InlineEditBottomPanel(
                     itemLabel = "Teléfono",
                     addLabel = "Agregar teléfono",
                     values = phones,
-                    placeholder = "Ej. +51 999 888 777"
+                    placeholder = "Ej. +51 999 888 777",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
                 )
                 RepeatableContactEditSection(
                     icon = Icons.Rounded.Email,
@@ -895,6 +899,9 @@ private fun EditableContactRow(
     placeholder: String,
     singleLine: Boolean = true,
     maxLines: Int = 1,
+    keyboardOptions: KeyboardOptions = KeyboardOptions(
+        capitalization = KeyboardCapitalization.Sentences
+    ),
     onRemove: (() -> Unit)? = null
 ) {
     val colors = CardeckColors.current
@@ -931,6 +938,7 @@ private fun EditableContactRow(
                 onValueChange = onValueChange,
                 singleLine = singleLine,
                 maxLines = if (singleLine) 1 else maxLines,
+                keyboardOptions = keyboardOptions,
                 textStyle = MaterialTheme.typography.bodyMedium.copy(
                     color = colors.textPrimary,
                     fontWeight = FontWeight.Medium
@@ -978,7 +986,10 @@ private fun RepeatableContactEditSection(
     itemLabel: String,
     addLabel: String,
     values: MutableList<String>,
-    placeholder: String
+    placeholder: String,
+    keyboardOptions: KeyboardOptions = KeyboardOptions(
+        capitalization = KeyboardCapitalization.Sentences
+    )
 ) {
     val colors = CardeckColors.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -989,6 +1000,7 @@ private fun RepeatableContactEditSection(
                 value = item,
                 onValueChange = { values[index] = it },
                 placeholder = placeholder,
+                keyboardOptions = keyboardOptions,
                 onRemove = if (values.size > 1) {
                     { values.removeAt(index) }
                 } else null
