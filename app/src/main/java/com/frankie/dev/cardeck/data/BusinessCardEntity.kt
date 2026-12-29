@@ -4,8 +4,24 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.util.UUID
+
+/**
+ * Nota individual asociada a una tarjeta.
+ * Las notas bloqueadas (`isLocked = true`) no se pueden editar ni eliminar hasta desbloquearlas,
+ * y nunca se incluyen al compartir tarjetas, carpetas o el perfil completo.
+ */
+@Serializable
+data class CardNote(
+    val id: String = UUID.randomUUID().toString(),
+    val content: String = "",
+    val isLocked: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
 
 @Entity(
     tableName = "business_cards",
@@ -42,6 +58,7 @@ data class BusinessCardEntity(
     val qrCodesJson: String = "[]",
     val address: String = "",
     val notes: String = "",
+    val notesJson: String = "[]",
     val rawFrontText: String = "",
     val rawBackText: String = "",
     val isFavorite: Boolean = false,
@@ -58,6 +75,46 @@ data class BusinessCardEntity(
     val websites: List<String> get() = decodeStringList(websitesJson)
     val socials: List<String> get() = decodeStringList(socialsJson)
     val qrCodes: List<String> get() = decodeStringList(qrCodesJson)
+
+    val noteItems: List<CardNote>
+        get() {
+            val decoded = decodeNotesList(notesJson)
+            if (decoded.isNotEmpty()) return decoded
+            val legacy = notes.trim()
+            return if (legacy.isNotEmpty()) {
+                listOf(
+                    CardNote(
+                        id = "legacy-$id",
+                        content = legacy,
+                        isLocked = false,
+                        createdAt = createdAt,
+                        updatedAt = updatedAt
+                    )
+                )
+            } else {
+                emptyList()
+            }
+        }
+
+    /**
+     * Notas permitidas para compartir (excluye todas las notas bloqueadas).
+     */
+    val shareableNoteItems: List<CardNote>
+        get() = noteItems.filter { !it.isLocked && it.content.isNotBlank() }
+
+    val shareableNotesText: String
+        get() = shareableNoteItems.joinToString("\n\n") { it.content.trim() }
+
+    /**
+     * Texto consolidado de todas las notas para búsqueda local dentro de la app.
+     */
+    val allNotesSearchText: String
+        get() = noteItems.joinToString("\n") { it.content }
+
+    fun withUpdatedNotes(updatedNotes: List<CardNote>): BusinessCardEntity = copy(
+        notes = "",
+        notesJson = encodeNotesList(updatedNotes)
+    )
 
     val displayTitle: String
         get() = when {
@@ -86,12 +143,17 @@ data class BusinessCardEntity(
         socials.forEach { lines += "Red social: $it" }
         qrCodes.forEach { lines += "QR: $it" }
         if (address.isNotBlank()) lines += "Dirección: $address"
-        if (notes.isNotBlank()) lines += "Notas: $notes"
+        shareableNoteItems.forEach { note ->
+            lines += "Nota: ${note.content.trim()}"
+        }
         return lines.joinToString("\n")
     }
 
     companion object {
-        private val json = Json { ignoreUnknownKeys = true }
+        private val json = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
 
         fun encodeStringList(items: List<String>): String =
             json.encodeToString(items.map { it.trim() }.filter { it.isNotEmpty() }.distinct())
@@ -107,6 +169,22 @@ data class BusinessCardEntity(
 
         fun decodeLongList(raw: String): List<Long> = try {
             json.decodeFromString<List<Long>>(raw).distinct()
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        fun encodeNotesList(items: List<CardNote>): String =
+            json.encodeToString(
+                items.mapNotNull { note ->
+                    val trimmed = note.content.trim()
+                    if (trimmed.isEmpty()) null else note.copy(content = trimmed)
+                }
+            )
+
+        fun decodeNotesList(raw: String): List<CardNote> = try {
+            if (raw.isBlank() || raw == "[]") emptyList()
+            else json.decodeFromString<List<CardNote>>(raw)
+                .filter { it.content.isNotBlank() }
         } catch (_: Exception) {
             emptyList()
         }

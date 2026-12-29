@@ -62,6 +62,7 @@ data class SharedCardPayload(
     val qrCodes: List<String> = emptyList(),
     val address: String = "",
     val notes: String = "",
+    val noteItems: List<CardNote> = emptyList(),
     val rawFrontText: String = "",
     val rawBackText: String = ""
 ) {
@@ -99,6 +100,7 @@ data class SharedCollectionCard(
     val qrCodes: List<String> = emptyList(),
     val address: String = "",
     val notes: String = "",
+    val noteItems: List<CardNote> = emptyList(),
     val rawFrontText: String = "",
     val rawBackText: String = ""
 )
@@ -188,6 +190,7 @@ class CardShareManager(
                 } else null
             }
 
+            val shareableNotes = card.shareableNoteItems.map { it.copy(isLocked = false) }
             val resolvedCardUid = card.cardUid.ifBlank { CardUidGenerator.generate(card.phones) }
             val payload = SharedCardPayload(
                 cardUid = resolvedCardUid,
@@ -206,7 +209,8 @@ class CardShareManager(
                 socials = card.socials,
                 qrCodes = card.qrCodes,
                 address = card.address,
-                notes = card.notes,
+                notes = card.shareableNotesText,
+                noteItems = shareableNotes,
                 rawFrontText = card.rawFrontText,
                 rawBackText = card.rawBackText
             )
@@ -246,6 +250,7 @@ class CardShareManager(
                     entry
                 } else null
             }
+            val shareableNotes = card.shareableNoteItems.map { it.copy(isLocked = false) }
             SharedCollectionCard(
                 cardUid = card.cardUid.ifBlank { CardUidGenerator.generate(card.phones) },
                 groupNames = listOf(group.name),
@@ -263,7 +268,8 @@ class CardShareManager(
                 socials = card.socials,
                 qrCodes = card.qrCodes,
                 address = card.address,
-                notes = card.notes,
+                notes = card.shareableNotesText,
+                noteItems = shareableNotes,
                 rawFrontText = card.rawFrontText,
                 rawBackText = card.rawBackText
             )
@@ -316,6 +322,7 @@ class CardShareManager(
                     entry
                 } else null
             }
+            val shareableNotes = card.shareableNoteItems.map { it.copy(isLocked = false) }
             val cardGroupNames = card.groupIds.mapNotNull { groupNameById[it] }.distinct()
             SharedCollectionCard(
                 cardUid = card.cardUid.ifBlank { CardUidGenerator.generate(card.phones) },
@@ -334,7 +341,8 @@ class CardShareManager(
                 socials = card.socials,
                 qrCodes = card.qrCodes,
                 address = card.address,
-                notes = card.notes,
+                notes = card.shareableNotesText,
+                noteItems = shareableNotes,
                 rawFrontText = card.rawFrontText,
                 rawBackText = card.rawBackText
             )
@@ -493,6 +501,7 @@ class CardShareManager(
                 existingUid = payload.cardUid
             )
 
+            val incomingNotes = resolveIncomingSharedNotes(payload.noteItems, payload.notes)
             val now = System.currentTimeMillis()
             val newCard = BusinessCardEntity(
                 cardUid = resolvedCardUid,
@@ -512,7 +521,8 @@ class CardShareManager(
                 socialsJson = BusinessCardEntity.encodeStringList(payload.socials),
                 qrCodesJson = BusinessCardEntity.encodeStringList(payload.qrCodes),
                 address = payload.address.trim(),
-                notes = payload.notes.trim(),
+                notes = "",
+                notesJson = BusinessCardEntity.encodeNotesList(incomingNotes),
                 rawFrontText = payload.rawFrontText,
                 rawBackText = payload.rawBackText,
                 isFavorite = false,
@@ -552,6 +562,8 @@ class CardShareManager(
                 existingUid = payload.cardUid.ifBlank { existingCard.cardUid }
             )
 
+            val incomingNotes = resolveIncomingSharedNotes(payload.noteItems, payload.notes)
+            val mergedNotes = mergeLocalAndIncomingNotes(existingCard.noteItems, incomingNotes)
             val updatedCard = existingCard.copy(
                 cardUid = resolvedUid,
                 frontImagePath = newFrontPath ?: oldFrontPath,
@@ -568,7 +580,8 @@ class CardShareManager(
                 socialsJson = BusinessCardEntity.encodeStringList(payload.socials.ifEmpty { existingCard.socials }),
                 qrCodesJson = BusinessCardEntity.encodeStringList(payload.qrCodes.ifEmpty { existingCard.qrCodes }),
                 address = payload.address.trim().ifBlank { existingCard.address },
-                notes = payload.notes.trim().ifBlank { existingCard.notes },
+                notes = "",
+                notesJson = BusinessCardEntity.encodeNotesList(mergedNotes),
                 rawFrontText = payload.rawFrontText.ifBlank { existingCard.rawFrontText },
                 rawBackText = payload.rawBackText.ifBlank { existingCard.rawBackText },
                 updatedAt = System.currentTimeMillis()
@@ -700,7 +713,13 @@ class CardShareManager(
                         socialsJson = BusinessCardEntity.encodeStringList(item.socials.ifEmpty { matched.socials }),
                         qrCodesJson = BusinessCardEntity.encodeStringList(item.qrCodes.ifEmpty { matched.qrCodes }),
                         address = item.address.trim().ifBlank { matched.address },
-                        notes = item.notes.trim().ifBlank { matched.notes },
+                        notes = "",
+                        notesJson = BusinessCardEntity.encodeNotesList(
+                            mergeLocalAndIncomingNotes(
+                                localNotes = matched.noteItems,
+                                incomingNotes = resolveIncomingSharedNotes(item.noteItems, item.notes)
+                            )
+                        ),
                         rawFrontText = item.rawFrontText.ifBlank { matched.rawFrontText },
                         rawBackText = item.rawBackText.ifBlank { matched.rawBackText },
                         updatedAt = System.currentTimeMillis()
@@ -746,7 +765,10 @@ class CardShareManager(
                         socialsJson = BusinessCardEntity.encodeStringList(item.socials),
                         qrCodesJson = BusinessCardEntity.encodeStringList(item.qrCodes),
                         address = item.address.trim(),
-                        notes = item.notes.trim(),
+                        notes = "",
+                        notesJson = BusinessCardEntity.encodeNotesList(
+                            resolveIncomingSharedNotes(item.noteItems, item.notes)
+                        ),
                         rawFrontText = item.rawFrontText,
                         rawBackText = item.rawBackText,
                         isFavorite = false,
@@ -890,7 +912,7 @@ class CardShareManager(
         }
 
         val noteSections = buildList {
-            if (card.notes.isNotBlank()) add(card.notes.trim())
+            if (card.shareableNotesText.isNotBlank()) add(card.shareableNotesText)
             if (card.bankAccounts.isNotEmpty()) {
                 add("Cuentas bancarias:\n" + card.bankAccounts.joinToString("\n"))
             }
@@ -1008,6 +1030,38 @@ class CardShareManager(
             prettyPrint = true
             ignoreUnknownKeys = true
             encodeDefaults = true
+        }
+
+        internal fun resolveIncomingSharedNotes(
+            noteItems: List<CardNote>,
+            legacyNotes: String
+        ): List<CardNote> {
+            val unlocked = noteItems
+                .filter { !it.isLocked && it.content.isNotBlank() }
+                .map { note ->
+                    note.copy(
+                        id = note.id.ifBlank { UUID.randomUUID().toString() },
+                        content = note.content.trim(),
+                        isLocked = false
+                    )
+                }
+            if (unlocked.isNotEmpty()) return unlocked
+            val trimmedLegacy = legacyNotes.trim()
+            return if (trimmedLegacy.isNotEmpty()) {
+                listOf(CardNote(content = trimmedLegacy, isLocked = false))
+            } else {
+                emptyList()
+            }
+        }
+
+        internal fun mergeLocalAndIncomingNotes(
+            localNotes: List<CardNote>,
+            incomingNotes: List<CardNote>
+        ): List<CardNote> {
+            if (incomingNotes.isEmpty()) return localNotes
+            val existingContents = localNotes.map { it.content.trim() }.toSet()
+            val newUnique = incomingNotes.filter { it.content.trim() !in existingContents }
+            return localNotes + newUnique
         }
 
         internal fun encodeSingleCardJson(payload: SharedCardPayload): String =

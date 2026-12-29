@@ -82,7 +82,6 @@ fun EditCardDialog(
     var websitesText by remember(card.id) { mutableStateOf(card.websites.joinToString("\n")) }
     var socialsText by remember(card.id) { mutableStateOf(card.socials.joinToString("\n")) }
     var address by remember(card.id) { mutableStateOf(card.address) }
-    var notes by remember(card.id) { mutableStateOf(card.notes) }
     var selectedGroupId by remember(card.id) { mutableLongStateOf(card.groupId) }
     var groupMenuExpanded by remember { mutableStateOf(false) }
 
@@ -268,16 +267,6 @@ fun EditCardDialog(
                     colors = CardeckColors.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { notes = it },
-                    label = { Text("Notas") },
-                    maxLines = 3,
-                    shape = CardeckColors.inputShape,
-                    keyboardOptions = sentenceKeyboard,
-                    colors = CardeckColors.outlinedTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
         },
         confirmButton = {
@@ -295,8 +284,7 @@ fun EditCardDialog(
                             emailsJson = BusinessCardEntity.encodeStringList(emailsText.lines()),
                             websitesJson = BusinessCardEntity.encodeStringList(websitesText.lines()),
                             socialsJson = BusinessCardEntity.encodeStringList(socialsText.lines()),
-                            address = address.trim(),
-                            notes = notes.trim()
+                            address = address.trim()
                         )
                     )
                 },
