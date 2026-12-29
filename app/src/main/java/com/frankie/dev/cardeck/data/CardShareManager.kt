@@ -143,6 +143,7 @@ class CardShareManager(
     private val json = Json {
         prettyPrint = true
         ignoreUnknownKeys = true
+        encodeDefaults = true
     }
 
     private val shareDir: File
@@ -445,15 +446,7 @@ class CardShareManager(
             } ?: error("No se pudo abrir el archivo .cardeck")
 
             val rawJson = cardJson ?: error("El archivo no es un paquete válido de Cardeck (falta card.json)")
-            val rootType = runCatching {
-                json.parseToJsonElement(rawJson).jsonObject["type"]?.jsonPrimitive?.content
-            }.getOrNull()
-
-            if (rootType == TYPE_COLLECTION) {
-                InspectedCardeckPackage.Collection(json.decodeFromString<SharedCollectionPayload>(rawJson))
-            } else {
-                InspectedCardeckPackage.SingleCard(json.decodeFromString<SharedCardPayload>(rawJson))
-            }
+            decodeInspectedPackage(rawJson)
         }
 
     suspend fun importSharedCardCreatingGroup(
@@ -599,7 +592,8 @@ class CardShareManager(
 
     suspend fun importCollectionFromUri(
         sourceUri: Uri,
-        updateMatchingCards: Boolean
+        updateMatchingCards: Boolean,
+        targetGroupOverrideId: Long? = null
     ): CollectionImportSummary = withContext(Dispatchers.IO) {
         var cardJson: String? = null
         val extractedImages = mutableMapOf<String, File>()
@@ -615,26 +609,33 @@ class CardShareManager(
             existingGroups.forEach { groupIdByName[it.name.trim().lowercase()] = it.id }
 
             var groupsCreated = 0
-            var nextSortOrder = (existingGroups.maxOfOrNull { it.sortOrder } ?: -1) + 1
-            for (meta in payload.groups) {
-                val cleanName = meta.name.trim()
-                if (cleanName.isEmpty()) continue
-                val key = cleanName.lowercase()
-                if (key !in groupIdByName) {
-                    val insertedId = dao.insertGroup(
-                        CardGroupEntity(
-                            name = cleanName,
-                            iconKey = meta.iconKey.ifBlank { "work" },
-                            accentColorHex = meta.accentColorHex.ifBlank { "#14B8A6" },
-                            sortOrder = nextSortOrder++
+            if (targetGroupOverrideId != null) {
+                if (targetGroupOverrideId == CardGroupEntity.UNCATEGORIZED_ID) {
+                    dao.insertGroupIfAbsent(CardGroupEntity.uncategorized())
+                }
+            } else {
+                var nextSortOrder = (existingGroups.maxOfOrNull { it.sortOrder } ?: -1) + 1
+                for (meta in payload.groups) {
+                    val cleanName = meta.name.trim()
+                    if (cleanName.isEmpty()) continue
+                    val key = cleanName.lowercase()
+                    if (key !in groupIdByName) {
+                        val insertedId = dao.insertGroup(
+                            CardGroupEntity(
+                                name = cleanName,
+                                iconKey = meta.iconKey.ifBlank { "work" },
+                                accentColorHex = meta.accentColorHex.ifBlank { "#14B8A6" },
+                                sortOrder = nextSortOrder++
+                            )
                         )
-                    )
-                    groupIdByName[key] = insertedId
-                    groupsCreated++
+                        groupIdByName[key] = insertedId
+                        groupsCreated++
+                    }
                 }
             }
 
-            val defaultGroupId = payload.groups.firstOrNull()?.name?.trim()?.lowercase()?.let { groupIdByName[it] }
+            val defaultGroupId = targetGroupOverrideId
+                ?: payload.groups.firstOrNull()?.name?.trim()?.lowercase()?.let { groupIdByName[it] }
                 ?: CardGroupEntity.UNCATEGORIZED_ID
             val existingCards = dao.getAllCardsSnapshot().toMutableList()
             val usedImageFiles = mutableSetOf<String>()
@@ -643,10 +644,14 @@ class CardShareManager(
             var firstCardId: Long? = null
 
             for (item in payload.cards) {
-                val resolvedGroupIds = item.groupNames
-                    .mapNotNull { groupIdByName[it.trim().lowercase()] }
-                    .distinct()
-                    .ifEmpty { listOf(defaultGroupId) }
+                val resolvedGroupIds = if (targetGroupOverrideId != null) {
+                    listOf(targetGroupOverrideId)
+                } else {
+                    item.groupNames
+                        .mapNotNull { groupIdByName[it.trim().lowercase()] }
+                        .distinct()
+                        .ifEmpty { listOf(defaultGroupId) }
+                }
                 if (CardGroupEntity.UNCATEGORIZED_ID in resolvedGroupIds) {
                     dao.insertGroupIfAbsent(CardGroupEntity.uncategorized())
                 }
@@ -998,5 +1003,36 @@ class CardShareManager(
         const val TYPE_COLLECTION = "cardeck_collection"
         const val SCOPE_FOLDER = "folder"
         const val SCOPE_DECK = "deck"
+
+        private val packageJson = Json {
+            prettyPrint = true
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+
+        internal fun encodeSingleCardJson(payload: SharedCardPayload): String =
+            packageJson.encodeToString(payload)
+
+        internal fun encodeCollectionJson(payload: SharedCollectionPayload): String =
+            packageJson.encodeToString(payload)
+
+        internal fun decodeInspectedPackage(rawJson: String): InspectedCardeckPackage {
+            val rootObj = runCatching {
+                packageJson.parseToJsonElement(rawJson).jsonObject
+            }.getOrNull()
+            val rootType = rootObj?.get("type")?.jsonPrimitive?.content
+            val hasCollectionFields = rootObj != null &&
+                ("cards" in rootObj || "groups" in rootObj || "scope" in rootObj)
+
+            return if (rootType == TYPE_COLLECTION || (rootType.isNullOrBlank() && hasCollectionFields)) {
+                InspectedCardeckPackage.Collection(
+                    packageJson.decodeFromString<SharedCollectionPayload>(rawJson)
+                )
+            } else {
+                InspectedCardeckPackage.SingleCard(
+                    packageJson.decodeFromString<SharedCardPayload>(rawJson)
+                )
+            }
+        }
     }
 }

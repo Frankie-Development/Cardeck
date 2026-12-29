@@ -20,6 +20,7 @@ import com.frankie.dev.cardeck.data.SharedGroupMeta
 import com.frankie.dev.cardeck.ocr.CardAutoCropper
 import com.frankie.dev.cardeck.ocr.CardOcrProcessor
 import com.frankie.dev.cardeck.ocr.CardQrProcessor
+import com.frankie.dev.cardeck.transfer.CardTransferKind
 import com.frankie.dev.cardeck.transfer.CardTransferLink
 import com.frankie.dev.cardeck.transfer.CardTransferProtocol
 import com.frankie.dev.cardeck.transfer.CardTransferState
@@ -104,6 +105,7 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
 
     private var lastSendTarget: NearbySendTarget? = null
     private var lastReceiveSessionToken: String? = null
+    private var lastReceiveKind: CardTransferKind = CardTransferKind.CARD
 
     private val _focusedCardId = MutableStateFlow<Long?>(null)
     private val _isCardFlipped = MutableStateFlow(false)
@@ -478,7 +480,8 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
 
     fun importSharedCollection(
         pending: PendingPackageImport.Collection,
-        updateMatchingCards: Boolean
+        updateMatchingCards: Boolean,
+        targetGroupOverrideId: Long? = null
     ) {
         _pendingPackageImport.value = null
         viewModelScope.launch {
@@ -490,7 +493,8 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
             try {
                 val summary = shareManager.importCollectionFromUri(
                     sourceUri = pending.uri,
-                    updateMatchingCards = updateMatchingCards
+                    updateMatchingCards = updateMatchingCards,
+                    targetGroupOverrideId = targetGroupOverrideId
                 )
                 val parts = buildList {
                     if (summary.cardsImported > 0) add("${summary.cardsImported} importada(s)")
@@ -586,7 +590,7 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             try {
                 val packageFile = shareManager.exportCardPackageToFile(card)
-                nearbyTransfer.startSending(packageFile, card.displayTitle)
+                nearbyTransfer.startSending(packageFile, card.displayTitle, CardTransferKind.CARD)
             } catch (e: Exception) {
                 _snackbarMessage.value = "Error al preparar envío cercano: ${e.message ?: "desconocido"}"
             }
@@ -604,7 +608,11 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             try {
                 val packageFile = shareManager.exportFolderPackageToFile(group, folderCards)
-                nearbyTransfer.startSending(packageFile, "Carpeta: ${group.name} (${folderCards.size})")
+                nearbyTransfer.startSending(
+                    packageFile,
+                    "Carpeta: ${group.name} (${folderCards.size})",
+                    CardTransferKind.FOLDER
+                )
             } catch (e: Exception) {
                 _snackbarMessage.value = "Error al preparar envío de carpeta: ${e.message ?: "desconocido"}"
             }
@@ -622,23 +630,31 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             try {
                 val packageFile = shareManager.exportDeckPackageToFile(uiState.value.normalGroups, allCards)
-                nearbyTransfer.startSending(packageFile, "Tarjetero completo (${allCards.size} tarjetas)")
+                nearbyTransfer.startSending(
+                    packageFile,
+                    "Tarjetero completo (${allCards.size} tarjetas)",
+                    CardTransferKind.DECK
+                )
             } catch (e: Exception) {
                 _snackbarMessage.value = "Error al preparar envío del tarjetero: ${e.message ?: "desconocido"}"
             }
         }
     }
 
-    fun startNearbyReceive(sessionToken: String) {
+    fun startNearbyReceive(
+        sessionToken: String,
+        kind: CardTransferKind = CardTransferKind.CARD
+    ) {
         lastSendTarget = null
         lastReceiveSessionToken = sessionToken.trim().uppercase()
-        nearbyTransfer.startReceiving(sessionToken)
+        lastReceiveKind = kind
+        nearbyTransfer.startReceiving(sessionToken, kind)
     }
 
     fun handleTransferQrPayload(rawQr: String) {
         when (val link = CardTransferProtocol.parse(rawQr)) {
             is CardTransferLink.Nearby -> {
-                startNearbyReceive(link.sessionToken)
+                startNearbyReceive(link.sessionToken, link.kind)
             }
             is CardTransferLink.Relay -> {
                 if (!relayClient.isConfigured) {
@@ -672,7 +688,7 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
             target is NearbySendTarget.SingleCard -> startNearbySend(target.card)
             target is NearbySendTarget.Folder -> startNearbySendFolder(target.group)
             target is NearbySendTarget.FullDeck -> startNearbySendDeck()
-            !token.isNullOrBlank() -> startNearbyReceive(token)
+            !token.isNullOrBlank() -> startNearbyReceive(token, lastReceiveKind)
         }
     }
 
