@@ -35,6 +35,15 @@ extra["appVersionCode"] = appVersionCode
 extra["appPreReleaseSuffix"] = appPreReleaseSuffix
 extra["appBuildId"] = appBuildId
 
+extra["formatTarjeteroApkFileName"] = { appSlug: String, appVersion: String, abi: String?, buildTypeName: String ->
+    val suffix = if (buildTypeName == "release") "" else "-$buildTypeName"
+    if (abi.isNullOrBlank()) {
+        "$appSlug-$appVersion$suffix.apk"
+    } else {
+        "$appSlug-$appVersion-$abi$suffix.apk"
+    }
+}
+
 plugins {
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.kotlin.android) apply false

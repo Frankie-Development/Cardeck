@@ -10,6 +10,8 @@ import com.hectorzaga.tarjeterodigital.data.CardImageStorage
 import com.hectorzaga.tarjeterodigital.data.TarjeteroDatabase
 import com.hectorzaga.tarjeterodigital.ocr.CardAutoCropper
 import com.hectorzaga.tarjeterodigital.ocr.CardOcrProcessor
+import com.hectorzaga.tarjeterodigital.ui.model.Cascade3DPreferences
+import com.hectorzaga.tarjeterodigital.ui.model.Cascade3DSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -28,6 +30,7 @@ data class TarjeteroUiState(
     val isCardFlipped: Boolean = false,
     val searchQuery: String = "",
     val isDarkTheme: Boolean = true,
+    val cascadeSettings: Cascade3DSettings = Cascade3DSettings.PRESET_SOFT_3D,
     val isProcessing: Boolean = false,
     val processingMessage: String = "",
     val snackbarMessage: String? = null
@@ -41,11 +44,13 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
     private val dao = TarjeteroDatabase.getInstance(application).dao()
     private val imageStorage = CardImageStorage(application)
     private val ocrProcessor = CardOcrProcessor(application)
+    private val cascadePrefs = Cascade3DPreferences(application)
 
     private val _focusedCardId = MutableStateFlow<Long?>(null)
     private val _isCardFlipped = MutableStateFlow(false)
     private val _searchQuery = MutableStateFlow("")
     private val _isDarkTheme = MutableStateFlow(true)
+    private val _cascadeSettings = MutableStateFlow(cascadePrefs.load())
     private val _processingState = MutableStateFlow(Pair(false, ""))
     private val _snackbarMessage = MutableStateFlow<String?>(null)
 
@@ -56,6 +61,7 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
         _isCardFlipped,
         _searchQuery,
         _isDarkTheme,
+        _cascadeSettings,
         _processingState,
         _snackbarMessage
     ) { values ->
@@ -67,9 +73,10 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
         val isFlipped = values[3] as Boolean
         val query = values[4] as String
         val isDark = values[5] as Boolean
+        val cascadeSettings = values[6] as Cascade3DSettings
         @Suppress("UNCHECKED_CAST")
-        val processing = values[6] as Pair<Boolean, String>
-        val snackbar = values[7] as String?
+        val processing = values[7] as Pair<Boolean, String>
+        val snackbar = values[8] as String?
 
         val filteredCards = if (query.isBlank()) {
             cards
@@ -94,6 +101,7 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
             isCardFlipped = isFlipped,
             searchQuery = query,
             isDarkTheme = isDark,
+            cascadeSettings = cascadeSettings,
             isProcessing = processing.first,
             processingMessage = processing.second,
             snackbarMessage = snackbar
@@ -141,6 +149,17 @@ class TarjeteroViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun toggleTheme() {
         _isDarkTheme.update { !it }
+    }
+
+    fun updateCascadeSettings(settings: Cascade3DSettings) {
+        _cascadeSettings.value = settings
+        cascadePrefs.save(settings)
+    }
+
+    fun resetCascadeSettings() {
+        val defaultSettings = Cascade3DSettings.PRESET_SOFT_3D
+        _cascadeSettings.value = defaultSettings
+        cascadePrefs.save(defaultSettings)
     }
 
     fun updateSearchQuery(query: String) {

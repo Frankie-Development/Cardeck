@@ -31,6 +31,15 @@ android {
         }
     }
 
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = true
+        }
+    }
+
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("debug")
@@ -62,6 +71,20 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+}
+
+// Configuración de versión única y nombre de APK (TarjeteroDigital-<version>[-<abi>][-debug].apk) para cada split ABI
+val abiCodes = mapOf("armeabi-v7a" to 1, "arm64-v8a" to 2, "x86_64" to 3)
+@Suppress("UNCHECKED_CAST")
+val formatTarjeteroApkFileName = rootProject.extra["formatTarjeteroApkFileName"] as (String, String, String?, String) -> String
+android.applicationVariants.all {
+    val variantBuildType = buildType.name
+    outputs.map { it as com.android.build.gradle.internal.api.ApkVariantOutputImpl }.forEach { output ->
+        val abi = output.getFilter(com.android.build.OutputFile.ABI)
+        val abiMultiplier = abiCodes[abi] ?: 0
+        output.versionCodeOverride = (android.defaultConfig.versionCode ?: 1) * 10 + abiMultiplier
+        output.outputFileName = formatTarjeteroApkFileName("TarjeteroDigital", appVersionName, abi, variantBuildType)
     }
 }
 

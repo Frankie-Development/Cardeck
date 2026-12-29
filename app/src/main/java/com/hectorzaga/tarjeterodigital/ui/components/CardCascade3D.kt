@@ -43,14 +43,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.hectorzaga.tarjeterodigital.data.BusinessCardEntity
-import kotlin.math.abs
+import com.hectorzaga.tarjeterodigital.ui.model.Cascade3DSettings
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Cascada 3D tipo billetera (inspirada en Google Wallet pero con perspectiva 3D).
+ * Cascada 3D tipo billetera (inspirada en Google Wallet pero con perspectiva 3D ajustable).
  * - Las tarjetas traseras asoman por la parte superior en cascada con profundidad 3D,
- *   ligera inclinación en X y escala decreciente.
+ *   inclinación en X y escala decreciente configurables en tiempo real.
  * - La tarjeta frontal (inferior) se muestra completa al frente.
  * - Si hay muchas tarjetas, se puede desplazar verticalmente la cascada suavemente.
  */
@@ -58,6 +58,7 @@ import kotlin.math.min
 fun CardCascade3D(
     cards: List<BusinessCardEntity>,
     groupName: String,
+    settings: Cascade3DSettings,
     onCardClick: (BusinessCardEntity) -> Unit,
     onAddCardClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -84,11 +85,7 @@ fun CardCascade3D(
     // y las anteriores se apilan detrás hacia arriba, exactamente como en la imagen de referencia.
     val stackedCards = remember(cards) { cards.reversed() }
 
-    val stepDp = when {
-        stackedCards.size <= 4 -> 62.dp
-        stackedCards.size <= 7 -> 54.dp
-        else -> 48.dp
-    }
+    val stepDp = settings.cardSpacingDp.dp
 
     BoxWithConstraints(
         modifier = modifier
@@ -126,10 +123,10 @@ fun CardCascade3D(
                     val normalizedDepth = min(depthFromFront.toFloat(), 6f)
 
                     // Escala progresiva para profundidad 3D
-                    val scale = (1f - normalizedDepth * 0.028f).coerceAtLeast(0.82f)
-                    // Inclinación 3D: las tarjetas traseras se inclinan ligeramente hacia atrás en el eje X
-                    val baseRotationX = -normalizedDepth * 3.2f - 4f
-                    val rotationX3d = (baseRotationX + animatedDragTilt).coerceIn(-28f, 10f)
+                    val scale = (1f - normalizedDepth * settings.depthScaleStep).coerceAtLeast(0.72f)
+                    // Inclinación 3D configurable: base + curvatura por profundidad
+                    val baseRotationX = -(settings.baseTiltDeg + normalizedDepth * settings.depthTiltStepDeg)
+                    val rotationX3d = (baseRotationX + animatedDragTilt).coerceIn(-48f, 12f)
                     // Desplazamiento vertical en cascada
                     val yOffsetPx = with(density) { (stepDp * index).toPx() }
                     val elevationPx = with(density) { (4 + (6 - normalizedDepth) * 3).coerceAtLeast(2f).dp.toPx() }
@@ -143,7 +140,7 @@ fun CardCascade3D(
                                 scaleX = scale
                                 scaleY = scale
                                 rotationX = rotationX3d
-                                cameraDistance = 14f * density.density
+                                cameraDistance = settings.cameraDistance * density.density
                                 transformOrigin = TransformOrigin(0.5f, 0.2f)
                                 shadowElevation = elevationPx
                                 shape = RoundedCornerShape(20.dp)

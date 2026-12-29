@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
@@ -82,6 +83,7 @@ import com.hectorzaga.tarjeterodigital.ui.components.CardCascade3D
 import com.hectorzaga.tarjeterodigital.ui.components.EditCardDialog
 import com.hectorzaga.tarjeterodigital.ui.components.FocusedCardOverlay
 import com.hectorzaga.tarjeterodigital.ui.components.GroupEditorDialog
+import com.hectorzaga.tarjeterodigital.ui.components.PerspectiveSettingsSheet
 import com.hectorzaga.tarjeterodigital.ui.model.GroupIconCatalog
 import com.hectorzaga.tarjeterodigital.ui.theme.TarjeteroTheme
 import com.hectorzaga.tarjeterodigital.ui.viewmodel.TarjeteroViewModel
@@ -102,6 +104,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showSearchBar by remember { mutableStateOf(false) }
+    var showPerspectiveSheet by remember { mutableStateOf(false) }
     var showCreateGroupDialog by remember { mutableStateOf(false) }
     var editingGroup by remember { mutableStateOf<CardGroupEntity?>(null) }
     var editingCard by remember { mutableStateOf<BusinessCardEntity?>(null) }
@@ -279,6 +282,12 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                                         contentDescription = "Buscar"
                                     )
                                 }
+                                IconButton(onClick = { showPerspectiveSheet = true }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ViewInAr,
+                                        contentDescription = "Ajustar perspectiva 3D"
+                                    )
+                                }
                                 IconButton(onClick = { showCreateGroupDialog = true }) {
                                     Icon(
                                         imageVector = Icons.Rounded.CreateNewFolder,
@@ -392,6 +401,7 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                                 CardCascade3D(
                                     cards = groupCards,
                                     groupName = group.name,
+                                    settings = state.cascadeSettings,
                                     onCardClick = { card -> viewModel.focusCard(card.id) },
                                     onAddCardClick = {
                                         pendingFrontUri = null
@@ -503,6 +513,16 @@ fun TarjeteroApp(viewModel: TarjeteroViewModel) {
                     )
                 },
                 onDismiss = { showAddCardSheet = false }
+            )
+        }
+
+        // Sheet para ajustar perspectiva 3D en vivo
+        if (showPerspectiveSheet) {
+            PerspectiveSettingsSheet(
+                settings = state.cascadeSettings,
+                onSettingsChange = viewModel::updateCascadeSettings,
+                onReset = viewModel::resetCascadeSettings,
+                onDismiss = { showPerspectiveSheet = false }
             )
         }
 
