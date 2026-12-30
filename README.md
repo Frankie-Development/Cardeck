@@ -75,7 +75,7 @@
 
 <h1><a id="descarga"></a>Descarga</h1>
 
-[![Descargar para Android](https://img.shields.io/badge/Descargar%20APK-Android%208.0%2B-14B8A6?style=for-the-badge&logo=android&logoColor=white&labelColor=0d1117)](https://github.com/Frankie-Development/Cardeck/releases/latest)
+<a href="https://github.com/Frankie-Development/Cardeck/releases/latest" target="_blank" rel="noopener noreferrer"><img src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/cozy/available/github_vector.svg" alt="Disponible en GitHub" height="56" /></a>
 
 <br/>
 
