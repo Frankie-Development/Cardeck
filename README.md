@@ -121,5 +121,5 @@ Para la instalación manual (*sideload*) o actualizaciones OTA, habilita **"Inst
 </div>
 
 - Este repositorio está excluido del hook global (`core.hooksPath = .githooks`).
-- El versionado SemVer, los tags `vX.Y.Z`, las notas limpias de actualización, la compilación de APKs con checksums `SHA256SUMS.txt` y la publicación de GitHub Releases se gestionan automáticamente en [`.github/workflows/release.yml`](.github/workflows/release.yml) al hacer merge en `main`.
+- El versionado SemVer, los tags `vX.Y.Z`, las notas limpias de actualización, la compilación de APKs con checksums `SHA256SUMS.txt` y la publicación de GitHub Releases se gestionan automáticamente en [`.github/workflows/release.yml`](.github/workflows/release.yml) mediante `Frankie-Development/workflows` (pipeline de 4 etapas con respaldo local) al hacer merge en `main`.
 - La firma fija de Release usa `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` y `ANDROID_KEY_PASSWORD` en GitHub Secrets (o `keystore.properties` en local).
