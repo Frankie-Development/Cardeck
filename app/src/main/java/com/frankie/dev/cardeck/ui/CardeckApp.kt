@@ -877,6 +877,7 @@ fun CardeckApp(viewModel: CardeckViewModel) {
                             onToggleFlip = viewModel::toggleFlip,
                             onToggleFavorite = { viewModel.toggleFavorite(focusedCard) },
                             onSaveCard = { updated -> viewModel.updateCard(updated) },
+                            onUpdateNotes = { updatedNotes -> viewModel.updateCardNotes(focusedCard, updatedNotes) },
                             onDeleteCard = { deletingCard = focusedCard },
                             onReRunOcr = { viewModel.reRunOcr(focusedCard.id) },
                             onScanQr = { viewModel.scanQrCodesForCard(focusedCard.id) },

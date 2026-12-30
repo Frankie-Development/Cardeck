@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.frankie.dev.cardeck.data.BusinessCardEntity
 import com.frankie.dev.cardeck.data.CardGroupEntity
 import com.frankie.dev.cardeck.data.CardImageStorage
+import com.frankie.dev.cardeck.data.CardNote
 import com.frankie.dev.cardeck.data.CardShareManager
 import com.frankie.dev.cardeck.data.CardUidGenerator
 import com.frankie.dev.cardeck.data.CardeckBackupManager
@@ -173,6 +174,7 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
                     card.bankAccountsJson.lowercase().contains(q) ||
                     card.interbankAccountsJson.lowercase().contains(q) ||
                     card.emailsJson.lowercase().contains(q) ||
+                    card.allNotesSearchText.lowercase().contains(q) ||
                     card.rawFrontText.lowercase().contains(q) ||
                     card.rawBackText.lowercase().contains(q)
             }
@@ -1046,6 +1048,16 @@ class CardeckViewModel(application: Application) : AndroidViewModel(application)
                 )
             )
             _snackbarMessage.value = "Contacto actualizado"
+        }
+    }
+
+    fun updateCardNotes(card: BusinessCardEntity, notes: List<CardNote>) {
+        viewModelScope.launch {
+            dao.updateCard(
+                card.withUpdatedNotes(notes).copy(
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
         }
     }
 

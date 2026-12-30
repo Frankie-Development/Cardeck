@@ -6,13 +6,18 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.ContactsContract
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -20,6 +25,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -51,8 +58,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Chat
-import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AlternateEmail
@@ -119,6 +126,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -131,6 +139,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.frankie.dev.cardeck.data.BusinessCardEntity
 import com.frankie.dev.cardeck.data.CardGroupEntity
+import com.frankie.dev.cardeck.data.CardNote
 import com.frankie.dev.cardeck.ocr.CardQrProcessor
 import com.frankie.dev.cardeck.ui.model.GroupIconCatalog
 import com.frankie.dev.cardeck.ui.theme.CardeckColors
@@ -155,6 +164,7 @@ fun FocusedCardOverlay(
     onToggleFlip: () -> Unit,
     onToggleFavorite: () -> Unit,
     onSaveCard: (BusinessCardEntity) -> Unit,
+    onUpdateNotes: (List<CardNote>) -> Unit,
     onDeleteCard: () -> Unit,
     onReRunOcr: () -> Unit,
     onScanQr: () -> Unit,
@@ -175,11 +185,18 @@ fun FocusedCardOverlay(
 
     var isEditingInline by remember(card.id) { mutableStateOf(false) }
     var isPanelExpanded by remember { mutableStateOf(false) }
+    var showNotesPanel by remember(card.id) { mutableStateOf(false) }
     var showPhotoSourceModal by remember(card.id) { mutableStateOf<Boolean?>(null) } // true = anverso, false = reverso
     var dragAccumX by remember { mutableFloatStateOf(0f) }
     var dragTiltDeg by remember { mutableFloatStateOf(0f) }
+    var bgSwipeLeftAccum by remember { mutableFloatStateOf(0f) }
 
+    val cardNotes = remember(card.notesJson, card.notes, card.id) { card.noteItems }
     val effectivePanelExpanded = isEditingInline || isPanelExpanded
+
+    BackHandler(enabled = showNotesPanel) {
+        showNotesPanel = false
+    }
 
     val rotationYAnim by animateFloatAsState(
         targetValue = (if (isFlipped) 180f else 0f) + dragTiltDeg,
@@ -200,78 +217,156 @@ fun FocusedCardOverlay(
         label = "bottomPanelHeight"
     )
 
-    Column(
+    val edgeWidthPx = with(density) { 56.dp.toPx() }
+    val edgeOpenThresholdPx = with(density) { 48.dp.toPx() }
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.canvas)
-            .statusBarsPadding()
-    ) {
-        // Barra superior minimalista del modo foco
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = {
-                    if (isEditingInline) isEditingInline = false else onClose()
-                }) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = if (isEditingInline) "Cancelar edición" else "Volver a la cascada",
-                        tint = colors.textPrimary
-                    )
+            .pointerInput(showNotesPanel) {
+                if (showNotesPanel) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val fromRightEdge = down.position.x >= size.width - edgeWidthPx
+                    if (!fromRightEdge) return@awaitEachGesture
+                    val pointerId = down.id
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                        if (!change.pressed) break
+                        val dx = change.position.x - down.position.x
+                        val dy = change.position.y - down.position.y
+                        if (dx < -edgeOpenThresholdPx && abs(dx) > abs(dy) * 1.25f) {
+                            change.consume()
+                            showNotesPanel = true
+                            break
+                        }
+                    }
                 }
-                Column {
+            }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.canvas)
+                .statusBarsPadding()
+        ) {
+            // Barra superior minimalista del modo foco (4 acciones siempre visibles sin cortes)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = {
+                            if (isEditingInline) isEditingInline = false else onClose()
+                        },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = if (isEditingInline) "Cancelar edición" else "Volver a la cascada",
+                            tint = colors.textPrimary
+                        )
+                    }
                     Text(
                         text = if (isFlipped) "Reverso" else "Anverso",
                         style = MaterialTheme.typography.titleMedium,
                         color = colors.textPrimary,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 4.dp, end = 6.dp)
                     )
-                    Text(
-                        text = "Toca o desliza la tarjeta para girar",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textMuted
-                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (card.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                            contentDescription = "Favorita",
+                            tint = if (card.isFavorite) Color(0xFFFACC15) else colors.textMuted
+                        )
+                    }
+                    IconButton(
+                        onClick = { showNotesPanel = true },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.StickyNote2,
+                                contentDescription = "Notas de la tarjeta",
+                                tint = if (cardNotes.isNotEmpty()) colors.accentContent else colors.textPrimary
+                            )
+                            if (cardNotes.isNotEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.accent)
+                                )
+                            }
+                        }
+                    }
+                    IconButton(
+                        onClick = { isEditingInline = !isEditingInline },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isEditingInline) Icons.Rounded.Close else Icons.Rounded.Edit,
+                            contentDescription = if (isEditingInline) "Cerrar edición" else "Editar contacto",
+                            tint = if (isEditingInline) colors.accentContent else colors.textPrimary
+                        )
+                    }
+                    IconButton(
+                        onClick = onDeleteCard,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Eliminar tarjeta",
+                            tint = colors.redError
+                        )
+                    }
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onToggleFavorite) {
-                    Icon(
-                        imageVector = if (card.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                        contentDescription = "Favorita",
-                        tint = if (card.isFavorite) Color(0xFFFACC15) else colors.textMuted
-                    )
-                }
-                IconButton(onClick = { isEditingInline = !isEditingInline }) {
-                    Icon(
-                        imageVector = if (isEditingInline) Icons.Rounded.Close else Icons.Rounded.Edit,
-                        contentDescription = if (isEditingInline) "Cerrar edición" else "Editar contacto",
-                        tint = if (isEditingInline) colors.accentContent else colors.textPrimary
-                    )
-                }
-                IconButton(onClick = onDeleteCard) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Eliminar tarjeta",
-                        tint = colors.redError
-                    )
-                }
-            }
-        }
-
-        // Zona central de la tarjeta con giro 3D + botón directo para volver a tomar/reemplazar foto
-        BoxWithConstraints(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 22.dp),
-            contentAlignment = Alignment.Center
-        ) {
+            // Zona central de la tarjeta con giro 3D + swipe de derecha a izquierda para abrir Notas
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .pointerInput(showNotesPanel) {
+                        if (showNotesPanel) return@pointerInput
+                        detectHorizontalDragGestures(
+                            onDragStart = { bgSwipeLeftAccum = 0f },
+                            onHorizontalDrag = { _, dragAmount ->
+                                if (dragAmount < 0f) {
+                                    bgSwipeLeftAccum += dragAmount
+                                }
+                            },
+                            onDragEnd = {
+                                if (bgSwipeLeftAccum < -80f) {
+                                    showNotesPanel = true
+                                }
+                                bgSwipeLeftAccum = 0f
+                            },
+                            onDragCancel = { bgSwipeLeftAccum = 0f }
+                        )
+                    }
+                    .padding(horizontal = 22.dp),
+                contentAlignment = Alignment.Center
+            ) {
             val normalizedAngle = ((rotationYAnim % 360f) + 360f) % 360f
             val showBack = normalizedAngle in 90f..270f
             val activeAspectRatio = remember(card.frontImagePath, card.backImagePath, showBack) {
@@ -495,6 +590,74 @@ fun FocusedCardOverlay(
                     .fillMaxWidth()
                     .heightIn(min = 210.dp)
                     .height(panelHeight)
+                    .pointerInput(showNotesPanel) {
+                        if (showNotesPanel) return@pointerInput
+                        var panelSwipeAccum = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { panelSwipeAccum = 0f },
+                            onHorizontalDrag = { _, dragAmount ->
+                                if (dragAmount < 0f) {
+                                    panelSwipeAccum += dragAmount
+                                }
+                            },
+                            onDragEnd = {
+                                if (panelSwipeAccum < -80f) {
+                                    showNotesPanel = true
+                                }
+                                panelSwipeAccum = 0f
+                            },
+                            onDragCancel = { panelSwipeAccum = 0f }
+                        )
+                    }
+            )
+        }
+    }
+
+        // Fondo atenuado y panel lateral deslizable de Notas (desde la derecha)
+        AnimatedVisibility(
+            visible = showNotesPanel,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { showNotesPanel = false }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showNotesPanel,
+            enter = slideInHorizontally(
+                initialOffsetX = { fullWidth -> fullWidth },
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            ),
+            exit = slideOutHorizontally(
+                targetOffsetX = { fullWidth -> fullWidth },
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            ),
+            modifier = Modifier.align(Alignment.CenterEnd)
+        ) {
+            CardNotesPanel(
+                cardTitle = card.displayTitle,
+                notes = cardNotes,
+                onNotesChange = onUpdateNotes,
+                onCopyNote = { content ->
+                    copyToClipboard(context, "Nota", content)
+                    onCopyFeedback("Nota copiada")
+                },
+                onLockedFeedback = onCopyFeedback,
+                onClose = { showNotesPanel = false }
             )
         }
     }
@@ -608,7 +771,6 @@ private fun InlineEditBottomPanel(
         }
     }
     var address by remember(card.id) { mutableStateOf(card.address) }
-    var notes by remember(card.id) { mutableStateOf(card.notes) }
     val selectedGroupIds = remember(card.id) {
         mutableStateListOf<Long>().apply {
             addAll(card.groupIds.filter { it != CardGroupEntity.UNCATEGORIZED_ID })
@@ -700,8 +862,7 @@ private fun InlineEditBottomPanel(
                                         websitesJson = BusinessCardEntity.encodeStringList(websites),
                                         socialsJson = BusinessCardEntity.encodeStringList(socials),
                                         qrCodesJson = BusinessCardEntity.encodeStringList(qrCodes),
-                                        address = address.trim(),
-                                        notes = notes.trim()
+                                        address = address.trim()
                                     )
                                 )
                             },
@@ -895,15 +1056,6 @@ private fun InlineEditBottomPanel(
                     placeholder = "Agregar dirección",
                     singleLine = false,
                     maxLines = 2
-                )
-                EditableContactRow(
-                    icon = Icons.AutoMirrored.Rounded.Notes,
-                    label = "Notas",
-                    value = notes,
-                    onValueChange = { notes = it },
-                    placeholder = "Agregar notas adicionales",
-                    singleLine = false,
-                    maxLines = 3
                 )
 
                 RepeatableContactEditSection(
@@ -1319,9 +1471,6 @@ private fun ContactBottomPanel(
                     }
                     if (card.address.isNotBlank()) {
                         ContactTextRow(Icons.Rounded.LocationOn, "Dirección", card.address) { onCopyText("Dirección", card.address) }
-                    }
-                    if (card.notes.isNotBlank()) {
-                        ContactTextRow(Icons.AutoMirrored.Rounded.Notes, "Notas", card.notes) { onCopyText("Notas", card.notes) }
                     }
                     if (card.cardUid.isNotBlank()) {
                         ContactTextRow(Icons.Rounded.Fingerprint, "ID único de tarjeta", card.cardUid) {
@@ -1807,7 +1956,7 @@ private fun launchSaveContactIntent(context: Context, card: BusinessCardEntity) 
             if (card.interbankAccounts.isNotEmpty()) appendLine("CCI: ${card.interbankAccounts.joinToString(", ")}")
             if (card.websites.isNotEmpty()) appendLine("Web: ${card.websites.joinToString(", ")}")
             if (card.socials.isNotEmpty()) appendLine("Redes: ${card.socials.joinToString(", ")}")
-            if (card.notes.isNotBlank()) appendLine(card.notes)
+            if (card.shareableNotesText.isNotBlank()) appendLine(card.shareableNotesText)
         }.trim()
         if (extraNotes.isNotBlank()) putExtra(ContactsContract.Intents.Insert.NOTES, extraNotes)
     }
