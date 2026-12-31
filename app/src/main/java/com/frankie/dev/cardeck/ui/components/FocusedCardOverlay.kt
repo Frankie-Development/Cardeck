@@ -37,17 +37,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -109,6 +117,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -143,6 +152,7 @@ import com.frankie.dev.cardeck.data.CardNote
 import com.frankie.dev.cardeck.ocr.CardQrProcessor
 import com.frankie.dev.cardeck.ui.model.GroupIconCatalog
 import com.frankie.dev.cardeck.ui.theme.CardeckColors
+import kotlinx.coroutines.delay
 import java.io.File
 import kotlin.math.PI
 import kotlin.math.abs
@@ -193,6 +203,8 @@ fun FocusedCardOverlay(
 
     val cardNotes = remember(card.notesJson, card.notes, card.id) { card.noteItems }
     val effectivePanelExpanded = isEditingInline || isPanelExpanded
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val isImeVisible = imeBottomPx > 0
 
     BackHandler(enabled = showNotesPanel) {
         showNotesPanel = false
@@ -250,6 +262,7 @@ fun FocusedCardOverlay(
                 .fillMaxSize()
                 .background(colors.canvas)
                 .statusBarsPadding()
+                .imePadding()
         ) {
             // Barra superior minimalista del modo foco (4 acciones siempre visibles sin cortes)
             Row(
@@ -341,32 +354,49 @@ fun FocusedCardOverlay(
                 }
             }
 
-            // Zona central de la tarjeta con giro 3D + swipe de derecha a izquierda para abrir Notas
+            // Contenedor del cuerpo (tarjeta + panel inferior) que se adapta dinámicamente al teclado
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .pointerInput(showNotesPanel) {
-                        if (showNotesPanel) return@pointerInput
-                        detectHorizontalDragGestures(
-                            onDragStart = { bgSwipeLeftAccum = 0f },
-                            onHorizontalDrag = { _, dragAmount ->
-                                if (dragAmount < 0f) {
-                                    bgSwipeLeftAccum += dragAmount
-                                }
-                            },
-                            onDragEnd = {
-                                if (bgSwipeLeftAccum < -80f) {
-                                    showNotesPanel = true
-                                }
-                                bgSwipeLeftAccum = 0f
-                            },
-                            onDragCancel = { bgSwipeLeftAccum = 0f }
-                        )
-                    }
-                    .padding(horizontal = 22.dp),
-                contentAlignment = Alignment.Center
             ) {
+                val bodyHeight = maxHeight
+                val compactForKeyboard = isEditingInline && isImeVisible
+                val resolvedPanelHeight = if (compactForKeyboard) {
+                    (bodyHeight - 120.dp)
+                        .coerceAtLeast(bodyHeight * 0.65f)
+                        .coerceAtMost(bodyHeight)
+                } else {
+                    panelHeight.coerceAtMost((bodyHeight - 140.dp).coerceAtLeast(210.dp))
+                }
+
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Zona central de la tarjeta con giro 3D + swipe de derecha a izquierda para abrir Notas
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .pointerInput(showNotesPanel) {
+                                if (showNotesPanel) return@pointerInput
+                                detectHorizontalDragGestures(
+                                    onDragStart = { bgSwipeLeftAccum = 0f },
+                                    onHorizontalDrag = { _, dragAmount ->
+                                        if (dragAmount < 0f) {
+                                            bgSwipeLeftAccum += dragAmount
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        if (bgSwipeLeftAccum < -80f) {
+                                            showNotesPanel = true
+                                        }
+                                        bgSwipeLeftAccum = 0f
+                                    },
+                                    onDragCancel = { bgSwipeLeftAccum = 0f }
+                                )
+                            }
+                            .padding(horizontal = 22.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
             val normalizedAngle = ((rotationYAnim % 360f) + 360f) % 360f
             val showBack = normalizedAngle in 90f..270f
             val activeAspectRatio = remember(card.frontImagePath, card.backImagePath, showBack) {
@@ -381,7 +411,8 @@ fun FocusedCardOverlay(
                 animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                 label = "focusedCardAspectRatio"
             )
-            val availableCardHeight = (maxHeight - 72.dp).coerceAtLeast(120.dp)
+            val chromeReserve = if (compactForKeyboard) 12.dp else 72.dp
+            val availableCardHeight = (maxHeight - chromeReserve).coerceAtLeast(64.dp)
             val fittedCardWidth = minOf(maxWidth, availableCardHeight * animatedAspectRatio)
 
             Column(
@@ -504,49 +535,51 @@ fun FocusedCardOverlay(
                     }
                 }
 
-                // Sombra de contacto realista bajo la tarjeta (se estrecha y suaviza al girar en 3D)
-                Box(
-                    modifier = Modifier
-                        .padding(top = 6.dp)
-                        .width(fittedCardWidth * (0.28f + 0.62f * cosFlip))
-                        .height(10.dp)
-                        .background(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color.Black.copy(alpha = (if (colors.isDarkTheme) 0.42f else 0.18f) * (0.45f + 0.55f * cosFlip)),
-                                    Color.Transparent
-                                )
-                            ),
-                            shape = CircleShape
-                        )
-                )
+                if (!compactForKeyboard) {
+                    // Sombra de contacto realista bajo la tarjeta (se estrecha y suaviza al girar en 3D)
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 6.dp)
+                            .width(fittedCardWidth * (0.28f + 0.62f * cosFlip))
+                            .height(10.dp)
+                            .background(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        Color.Black.copy(alpha = (if (colors.isDarkTheme) 0.42f else 0.18f) * (0.45f + 0.55f * cosFlip)),
+                                        Color.Transparent
+                                    )
+                                ),
+                                shape = CircleShape
+                            )
+                    )
 
-                Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
 
-                Surface(
-                    onClick = onToggleFlip,
-                    shape = CircleShape,
-                    color = colors.surfaceElevated,
-                    border = BorderStroke(1.dp, colors.outlineGhost),
-                    tonalElevation = 0.dp
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Surface(
+                        onClick = onToggleFlip,
+                        shape = CircleShape,
+                        color = colors.surfaceElevated,
+                        border = BorderStroke(1.dp, colors.outlineGhost),
+                        tonalElevation = 0.dp
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.FlipCameraAndroid,
-                            contentDescription = "Girar tarjeta",
-                            tint = colors.accentContent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = if (isFlipped) "Ver anverso" else "Girar al reverso",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.Medium
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FlipCameraAndroid,
+                                contentDescription = "Girar tarjeta",
+                                tint = colors.accentContent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (isFlipped) "Ver anverso" else "Girar al reverso",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
                 }
             }
@@ -564,8 +597,7 @@ fun FocusedCardOverlay(
                 onCancel = { isEditingInline = false },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 260.dp)
-                    .height(panelHeight)
+                    .height(resolvedPanelHeight)
             )
         } else {
             ContactBottomPanel(
@@ -589,7 +621,7 @@ fun FocusedCardOverlay(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 210.dp)
-                    .height(panelHeight)
+                    .height(resolvedPanelHeight)
                     .pointerInput(showNotesPanel) {
                         if (showNotesPanel) return@pointerInput
                         var panelSwipeAccum = 0f
@@ -611,6 +643,8 @@ fun FocusedCardOverlay(
                     }
             )
         }
+                }
+            }
     }
 
         // Fondo atenuado y panel lateral deslizable de Notas (desde la derecha)
@@ -793,7 +827,7 @@ private fun InlineEditBottomPanel(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
         ) {
             // Encabezado con el mismo lineamiento gráfico que ContactBottomPanel
             Column(
@@ -1072,6 +1106,7 @@ private fun InlineEditBottomPanel(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EditableContactRow(
     icon: ImageVector,
@@ -1087,11 +1122,25 @@ private fun EditableContactRow(
     onRemove: (() -> Unit)? = null
 ) {
     val colors = CardeckColors.current
+    val density = LocalDensity.current
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
     var isFocused by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isFocused, imeBottomPx) {
+        if (isFocused) {
+            bringIntoViewRequester.bringIntoView()
+            if (imeBottomPx > 0) {
+                delay(120)
+                bringIntoViewRequester.bringIntoView()
+            }
+        }
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .bringIntoViewRequester(bringIntoViewRequester)
             .clip(RoundedCornerShape(12.dp))
             .background(colors.surfaceElevated)
             .border(
