@@ -65,7 +65,7 @@ data class AppUpdateUiState(
  * y gestiona la descarga + instalación vía FileProvider.
  */
 object AppUpdateManager {
-    const val GITHUB_OWNER = "Frankie-Development"
+    const val GITHUB_OWNER = "Frankie-Devs"
     const val GITHUB_REPO = "Cardeck"
     const val GITHUB_REPO_ID = 1516652283L
     private const val RELEASES_API_URL =
