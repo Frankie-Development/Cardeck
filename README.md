@@ -10,10 +10,10 @@
 
 <br/>
 
-[![Release](https://img.shields.io/github/v/release/Frankie-Development/Cardeck?style=for-the-badge&label=Versi%C3%B3n&color=14B8A6&labelColor=0d1117)](https://github.com/Frankie-Development/Cardeck/releases/latest)
-[![Build](https://img.shields.io/github/actions/workflow/status/Frankie-Development/Cardeck/release.yml?branch=main&style=for-the-badge&label=Release%20APK&labelColor=0d1117)](https://github.com/Frankie-Development/Cardeck/actions/workflows/release.yml)
-[![Descargas](https://img.shields.io/github/downloads/Frankie-Development/Cardeck/total?style=for-the-badge&label=Descargas&color=0F766E&labelColor=0d1117)](https://github.com/Frankie-Development/Cardeck/releases)
-[![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white&labelColor=0d1117)](https://github.com/Frankie-Development/Cardeck/releases/latest)
+[![Release](https://img.shields.io/github/v/release/Frankie-Devs/Cardeck?style=for-the-badge&label=Versi%C3%B3n&color=14B8A6&labelColor=0d1117)](https://github.com/Frankie-Devs/Cardeck/releases/latest)
+[![Build](https://img.shields.io/github/actions/workflow/status/Frankie-Devs/Cardeck/release.yml?branch=main&style=for-the-badge&label=Release%20APK&labelColor=0d1117)](https://github.com/Frankie-Devs/Cardeck/actions/workflows/release.yml)
+[![Descargas](https://img.shields.io/github/downloads/Frankie-Devs/Cardeck/total?style=for-the-badge&label=Descargas&color=0F766E&labelColor=0d1117)](https://github.com/Frankie-Devs/Cardeck/releases)
+[![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white&labelColor=0d1117)](https://github.com/Frankie-Devs/Cardeck/releases/latest)
 
 <br/>
 
@@ -75,11 +75,11 @@
 
 <h1><a id="descarga"></a>Descarga</h1>
 
-<a href="https://github.com/Frankie-Development/Cardeck/releases/latest" target="_blank" rel="noopener noreferrer"><img src="https://cdn.jsdelivr.net/gh/JMcrafter26/badges@main/src/assets/supported/android/cozy.svg" alt="Disponible en Android" height="56" /></a>
+<a href="https://github.com/Frankie-Devs/Cardeck/releases/latest" target="_blank" rel="noopener noreferrer"><img src="https://cdn.jsdelivr.net/gh/JMcrafter26/badges@main/src/assets/supported/android/cozy.svg" alt="Disponible en Android" height="56" /></a>
 
 <br/>
 
-Descarga el último APK firmado (`arm64-v8a`, `armeabi-v7a`, `x86_64` o universal) desde la página de [Releases](https://github.com/Frankie-Development/Cardeck/releases).
+Descarga el último APK firmado (`arm64-v8a`, `armeabi-v7a`, `x86_64` o universal) desde la página de [Releases](https://github.com/Frankie-Devs/Cardeck/releases).
 
 Para la instalación manual (*sideload*) o actualizaciones OTA, habilita **"Instalar aplicaciones desconocidas"** en Android cuando el sistema lo solicite.
 
@@ -121,5 +121,5 @@ Para la instalación manual (*sideload*) o actualizaciones OTA, habilita **"Inst
 </div>
 
 - Este repositorio está excluido del hook global (`core.hooksPath = .githooks`).
-- El versionado SemVer, los tags `vX.Y.Z`, las notas limpias de actualización, la compilación de APKs con checksums `SHA256SUMS.txt` y la publicación de GitHub Releases se gestionan automáticamente en [`.github/workflows/release.yml`](.github/workflows/release.yml) mediante `Frankie-Development/workflows` (pipeline de 4 etapas con respaldo local) al hacer merge en `main`.
+- El versionado SemVer, los tags `vX.Y.Z`, las notas limpias de actualización, la compilación de APKs con checksums `SHA256SUMS.txt` y la publicación de GitHub Releases se gestionan automáticamente en [`.github/workflows/release.yml`](.github/workflows/release.yml) mediante `Frankie-Devs/workflows` (pipeline de 4 etapas con respaldo local) al hacer merge en `main`.
 - La firma fija de Release usa `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` y `ANDROID_KEY_PASSWORD` en GitHub Secrets (o `keystore.properties` en local).
